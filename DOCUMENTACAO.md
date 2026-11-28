@@ -119,7 +119,7 @@ A extensão funciona de forma **completamente transparente** para o professor: n
 ### 3.1. Fontes de Captura de Credenciais
 
 1. **Interceptação de Headers (`chrome.webRequest`):**  
-   O service worker monitora requisições feitas pelo navegador para domínios `*.procergs.com.br` e `professor.escola.rs.gov.br`.  
+   O service worker monitora requisições para `*.procergs.com.br` e `professor.escola.rs.gov.br` (não monitora o host de autenticação `www.soe.rs.gov.br`).
    - Ao detectar o header `Authorization: Bearer <JWT>`, extrai o token e atualiza o storage.
    - Ao detectar chamadas à rota `listarEscolasDoProfessorEChamadas/<nrDoc>`, captura o número de documento (`nrDoc` / CPF) do professor.
 
@@ -127,6 +127,8 @@ A extensão funciona de forma **completamente transparente** para o professor: n
    Quando o professor navega pelo portal, o content script varre:
    - `localStorage` e `sessionStorage`: Procura chaves do cliente OIDC (`refresh_token`, `access_token`, `id_token` e perfil do usuário).
    - `indexedDB` (`ise_professor` → object store `usuario`): Recupera o registro persistido do usuário autenticado para obter seu `nrDoc`.
+
+O login OIDC em si ocorre no portal/SOE (Authorization Code com PKCE, conforme HAR de 28/11/2026). A extensão não envia credenciais nem processa o callback OIDC; ela lê tokens disponíveis no storage do portal e captura o Bearer nas chamadas compatíveis. O refresh silencioso da extensão usa `grant_type=refresh_token`; se falhar, abre o portal para o usuário autenticar novamente.
 
 ### 3.2. Ciclo de Vida do Token (`AuthManager`)
 

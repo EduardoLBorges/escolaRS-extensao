@@ -88,8 +88,16 @@
                     <div class="cards-view-container" style="background: var(--surface); padding: 20px; border-radius: var(--radius-lg); border: 1px solid var(--border); box-shadow: var(--shadow-sm); margin-bottom: 20px;">
                         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px;">
                             <h3 style="margin: 0; font-size: 1.2rem; color: var(--text);">Selecione uma Turma e Disciplina</h3>
-                            <div class="cards-loading hidden" style="display: flex; align-items: center; gap: 8px; color: var(--text-muted); font-size: 0.9rem;">
-                                <i data-lucide="loader" class="spinner-small"></i> Buscando instrumentos...
+                            <div class="cards-toolbar">
+                                <div class="cards-loading hidden" style="display: flex; align-items: center; gap: 8px; color: var(--text-muted); font-size: 0.9rem;">
+                                    <i data-lucide="loader" class="spinner-small"></i> Buscando instrumentos...
+                                </div>
+                                <button class="btn btn-secondary btn-expand-all" type="button" title="Expandir todos os cards">
+                                    <i data-lucide="chevrons-down"></i> Expandir todos
+                                </button>
+                                <button class="btn btn-secondary btn-collapse-all" type="button" title="Recolher todos os cards">
+                                    <i data-lucide="chevrons-up"></i> Recolher todos
+                                </button>
                             </div>
                         </div>
                         <div class="cards-grid-container" style="display: flex; flex-direction: column; gap: 20px;">
@@ -245,25 +253,30 @@
                 <section id="tab-leitor" class="tab-content hidden">
                     <!-- Indicador de Passo -->
                     <div class="step-indicator">
-                        <div class="step active" data-step="1">
-                            <div class="step-num">1</div>
-                            <span>Gabarito</span>
+                        <div class="step-indicator-steps">
+                            <div class="step active" data-step="1">
+                                <div class="step-num">1</div>
+                                <span>Gabarito</span>
+                            </div>
+                            <div class="step-line"></div>
+                            <div class="step" data-step="2">
+                                <div class="step-num">2</div>
+                                <span>Fotos</span>
+                            </div>
+                            <div class="step-line"></div>
+                            <div class="step" data-step="3">
+                                <div class="step-num">3</div>
+                                <span>Revisão</span>
+                            </div>
+                            <div class="step-line"></div>
+                            <div class="step" data-step="4">
+                                <div class="step-num">4</div>
+                                <span>Lançamento</span>
+                            </div>
                         </div>
-                        <div class="step-line"></div>
-                        <div class="step" data-step="2">
-                            <div class="step-num">2</div>
-                            <span>Fotos</span>
-                        </div>
-                        <div class="step-line"></div>
-                        <div class="step" data-step="3">
-                            <div class="step-num">3</div>
-                            <span>Revisão</span>
-                        </div>
-                        <div class="step-line"></div>
-                        <div class="step" data-step="4">
-                            <div class="step-num">4</div>
-                            <span>Lançamento</span>
-                        </div>
+                        <button id="btnNovaAvaliacao" class="btn btn-secondary btn-sm" type="button" title="Limpar os dados atuais e iniciar outra avaliação">
+                            <i data-lucide="rotate-ccw"></i> Nova avaliação
+                        </button>
                     </div>
 
                     <!-- Passo 1: Configuração do Gabarito -->
@@ -382,6 +395,9 @@
                         <div id="step2Actions" class="step-nav hidden">
                             <button id="btnStep2Back" class="btn btn-secondary" type="button">
                                 <i data-lucide="arrow-left"></i> Voltar
+                            </button>
+                            <button id="btnRemoverFotos" class="btn btn-secondary btn-sm btn-remover-fotos" type="button" hidden>
+                                <i data-lucide="trash-2"></i> Remover fotos
                             </button>
                             <button id="btnProcessar" class="btn btn-primary" type="button">
                                 <i data-lucide="cpu"></i> Processar <span id="photoCount">0</span> foto(s)

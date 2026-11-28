@@ -337,8 +337,22 @@ header h1 {
    LEITOR — Step Indicator
    ══════════════════════════════════ */
 .step-indicator {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 16px; margin-bottom: 24px;
+}
+.step-indicator-steps {
   display: flex; align-items: center; justify-content: center;
-  gap: 0; margin-bottom: 24px;
+  gap: 0; flex: 1; min-width: 0;
+}
+.step-indicator #btnNovaAvaliacao {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+@media (max-width: 700px) {
+  .step-indicator { align-items: stretch; flex-direction: column; }
+  .step-indicator-steps { width: 100%; }
+  .step-indicator-steps .step-line { width: auto; max-width: 60px; flex: 1; }
+  .step-indicator #btnNovaAvaliacao { align-self: flex-end; }
 }
 .step {
   display: flex; flex-direction: column; align-items: center; gap: 4px;
@@ -363,6 +377,8 @@ header h1 {
 
 .step-content { margin-bottom: 20px; }
 .step-nav { display: flex; justify-content: space-between; align-items: center; margin-top: 24px; padding-top: 20px; border-top: 1px solid var(--border); }
+.btn-remover-fotos { color: var(--danger); }
+.btn-remover-fotos:hover:not(:disabled) { color: var(--danger); border-color: var(--danger); }
 
 /* ── Formas de Gabarito ── */
 .forms-header { display: flex; align-items: center; justify-content: space-between; margin: 20px 0 12px; }

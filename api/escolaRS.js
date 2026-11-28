@@ -27,7 +27,7 @@ function buildFetchOptions(token, options, signal) {
     },
     signal,
   };
-  if (options.body) {
+  if (options.body !== undefined) {
     fetchOpts.body = JSON.stringify(options.body);
   }
   return fetchOpts;
@@ -35,6 +35,19 @@ function buildFetchOptions(token, options, signal) {
 
 function isAuthError(status) {
   return status === 401 || status === 403;
+}
+
+function isAccessTokenExpired(token) {
+  if (!token) return true;
+  try {
+    const parts = String(token).replace(/^Bearer\s+/i, '').split('.');
+    if (parts.length < 2) return false;
+    const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+    const payload = JSON.parse(atob(base64));
+    return typeof payload.exp === 'number' && payload.exp * 1000 < Date.now() + 30000;
+  } catch {
+    return false;
+  }
 }
 
 async function readErrorBody(response) {
@@ -74,7 +87,11 @@ async function fetchEscolaRS(endpoint, options = {}, timeout = API_TIMEOUT) {
       clearTimeout(timeoutId);
     }
 
-    if (response.ok) return response.json();
+    if (response.ok) {
+      // Algumas rotas podem confirmar a operação sem corpo (HTTP 204).
+      if (response.status === 204) return null;
+      return response.json();
+    }
 
     // Na primeira tentativa com erro de auth, delega a recuperação ao AuthManager.
     if (isAuthError(response.status) && attempt === 1) {
@@ -183,7 +200,8 @@ async function trySilentTokenRefresh(staleToken = null) {
   try {
     // 1. Verifica se já existe token mais novo no storage (outra requisição pode ter renovado).
     const { escolaRsToken: stored } = await chrome.storage.local.get('escolaRsToken');
-    if (stored && stored !== staleToken) return stored;
+    // Um token diferente também pode estar vencido; só reutilize um token válido.
+    if (stored && stored !== staleToken && !isAccessTokenExpired(stored)) return stored;
 
     // 2. Tenta POST com o refresh_token (mais rápido e silencioso).
     const { escolaRsRefreshToken } = await chrome.storage.local.get('escolaRsRefreshToken');

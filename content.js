@@ -11,7 +11,7 @@ function saveNrDocIfFound(val) {
     chrome.storage.local.get('nrDoc', (res) => {
       if (res.nrDoc !== clean) {
         chrome.storage.local.set({ nrDoc: clean }, () => {
-          console.log('[EscolaRS Extensão] nrDoc capturado automaticamente:', clean);
+          console.log('[EscolaRS Extensão] Documento do professor atualizado no armazenamento.');
         });
       }
     });

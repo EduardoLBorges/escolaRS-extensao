@@ -170,25 +170,30 @@
 
       <!-- Indicador de Passo -->
       <div class="step-indicator">
-        <div class="step active" data-step="1">
-          <div class="step-num">1</div>
-          <span>Gabarito</span>
+        <div class="step-indicator-steps">
+          <div class="step active" data-step="1">
+            <div class="step-num">1</div>
+            <span>Gabarito</span>
+          </div>
+          <div class="step-line"></div>
+          <div class="step" data-step="2">
+            <div class="step-num">2</div>
+            <span>Fotos</span>
+          </div>
+          <div class="step-line"></div>
+          <div class="step" data-step="3">
+            <div class="step-num">3</div>
+            <span>Revisão</span>
+          </div>
+          <div class="step-line"></div>
+          <div class="step" data-step="4">
+            <div class="step-num">4</div>
+            <span>Lançamento</span>
+          </div>
         </div>
-        <div class="step-line"></div>
-        <div class="step" data-step="2">
-          <div class="step-num">2</div>
-          <span>Fotos</span>
-        </div>
-        <div class="step-line"></div>
-        <div class="step" data-step="3">
-          <div class="step-num">3</div>
-          <span>Revisão</span>
-        </div>
-        <div class="step-line"></div>
-        <div class="step" data-step="4">
-          <div class="step-num">4</div>
-          <span>Lançamento</span>
-        </div>
+        <button id="btnNovaAvaliacao" class="btn btn-secondary btn-sm" type="button" title="Limpar os dados atuais e iniciar outra avaliação">
+          <i data-lucide="rotate-ccw"></i> Nova avaliação
+        </button>
       </div>
 
       <!-- Passo 1: Configuração do Gabarito -->
@@ -316,6 +321,9 @@
         <div id="step2Actions" class="step-nav hidden">
           <button id="btnStep2Back" class="btn btn-secondary">
             <i data-lucide="arrow-left"></i> Voltar
+          </button>
+          <button id="btnRemoverFotos" class="btn btn-secondary btn-sm btn-remover-fotos" type="button" hidden>
+            <i data-lucide="trash-2"></i> Remover fotos
           </button>
           <button id="btnProcessar" class="btn btn-primary">
             <i data-lucide="cpu"></i> Processar <span id="photoCount">0</span> foto(s)

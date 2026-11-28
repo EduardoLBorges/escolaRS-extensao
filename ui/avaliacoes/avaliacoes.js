@@ -14,6 +14,8 @@ class TabController {
         this.cardsView = viewEl.querySelector('.cards-view-container');
         this.cardsGrid = viewEl.querySelector('.cards-grid-container');
         this.cardsLoading = viewEl.querySelector('.cards-loading');
+        this.btnExpandAll = viewEl.querySelector('.btn-expand-all');
+        this.btnCollapseAll = viewEl.querySelector('.btn-collapse-all');
         
         this.gridHeader = viewEl.querySelector('.grid-header');
         this.gridTitle = viewEl.querySelector('.grid-title');
@@ -47,6 +49,21 @@ class TabController {
         this.bodyRow.addEventListener('keydown', (e) => this.navegarComSetas(e));
         this.btnPreencherZeros.addEventListener('click', () => this.preencherVaziosComZero());
         this.btnSalvar.addEventListener('click', () => this.salvarDadosLote());
+        this.btnExpandAll.addEventListener('click', () => this.setAllCardsExpanded(true));
+        this.btnCollapseAll.addEventListener('click', () => this.setAllCardsExpanded(false));
+    }
+
+    setCardExpanded(card, expanded) {
+        const instruments = card.querySelector('.turma-card-instruments');
+        const toggle = card.querySelector('.turma-card-toggle');
+        instruments.hidden = !expanded;
+        toggle.setAttribute('aria-expanded', String(expanded));
+        toggle.setAttribute('aria-label', expanded ? 'Recolher instrumentos' : 'Expandir instrumentos');
+        toggle.title = expanded ? 'Recolher instrumentos' : 'Expandir instrumentos';
+    }
+
+    setAllCardsExpanded(expanded) {
+        this.cardsGrid.querySelectorAll('.turma-card').forEach(card => this.setCardExpanded(card, expanded));
     }
 
     preencherVaziosComZero() {
@@ -114,16 +131,43 @@ class TabController {
 
                 const card = document.createElement('div');
                 card.className = 'turma-card';
-                card.innerHTML = `
-                    <div class="turma-card-header">
-                        <h4 class="turma-card-title">${cardTitle}</h4>
-                    </div>
-                    <div class="turma-card-instruments">
-                        <span class="instrument-loading-tag">Carregando instrumentos...</span>
-                    </div>
-                `;
+                const header = document.createElement('div');
+                header.className = 'turma-card-header';
 
-                card.addEventListener('click', () => this.carregarTabela(esc, tur, disc));
+                const openButton = document.createElement('button');
+                openButton.className = 'turma-card-open';
+                openButton.type = 'button';
+                openButton.title = `Abrir ${cardTitle}`;
+                const title = document.createElement('span');
+                title.className = 'turma-card-title';
+                title.textContent = cardTitle;
+                openButton.appendChild(title);
+                openButton.addEventListener('click', () => this.carregarTabela(esc, tur, disc));
+
+                const instrumentsId = `turma-instruments-${this.id}-${cardsToFetch.length}`;
+                const toggleButton = document.createElement('button');
+                toggleButton.className = 'turma-card-toggle';
+                toggleButton.type = 'button';
+                toggleButton.setAttribute('aria-expanded', 'false');
+                toggleButton.setAttribute('aria-controls', instrumentsId);
+                toggleButton.setAttribute('aria-label', 'Expandir instrumentos');
+                toggleButton.title = 'Expandir instrumentos';
+                toggleButton.innerHTML = '<i data-lucide="chevron-down"></i>';
+                toggleButton.addEventListener('click', () => {
+                    this.setCardExpanded(card, toggleButton.getAttribute('aria-expanded') !== 'true');
+                });
+
+                const instruments = document.createElement('div');
+                instruments.className = 'turma-card-instruments';
+                instruments.id = instrumentsId;
+                instruments.hidden = true;
+                const loadingTag = document.createElement('span');
+                loadingTag.className = 'instrument-loading-tag';
+                loadingTag.textContent = 'Carregando instrumentos...';
+                instruments.appendChild(loadingTag);
+
+                header.append(openButton, toggleButton);
+                card.append(header, instruments);
                 grid.appendChild(card);
 
                 cardsToFetch.push({
@@ -142,6 +186,7 @@ class TabController {
 
         // Fetch instruments in background (batched)
         this.carregarInstrumentosNosCards(cardsToFetch);
+        if (window.lucide) window.lucide.createIcons();
     }
 
     async carregarInstrumentosNosCards(cardsData) {
