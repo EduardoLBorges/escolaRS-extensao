@@ -382,6 +382,9 @@ document.addEventListener('DOMContentLoaded', () => {
     button.classList.toggle('active', periodoEdicaoAtivo);
     button.querySelector('span').textContent = `Editar: ${periodoEdicaoAtivo ? 'ligado' : 'desligado'}`;
     closeActiveNotaTooltip();
+    document.querySelectorAll('.preview-save-btn').forEach(saveButton => {
+      saveButton.hidden = !periodoEdicaoAtivo;
+    });
   });
 
   // Botões do Header
@@ -546,6 +549,51 @@ function renderTurma(turma, escolaNome) {
   return createEl('div', { className: 'turma-card', dataset: { turmaNome: turma.nome, escolaNome: escolaNome } }, disciplinaCards);
 }
 
+function obterNotaPreVisualizadaNaoSalva(aluno, disciplina, turmaId) {
+  if (!preVisuStatus || !fstatSelectedPeriod || !dashboardData?.idRecHumano) return null;
+  const numeroPeriodo = fstatSelectedPeriod.match(/\d+/)?.[0];
+  if (!numeroPeriodo) return null;
+
+  const tipoPeriodo = fstatSelectedPeriod.toLowerCase().includes('sem') ? 'sem' : 'trim';
+  const ids = [aluno.id, aluno.matricula, aluno.codigo, aluno.idAluno].filter(id => id != null);
+  const calculo = ids
+    .map(id => preVisuCalculos[`${id}_${disciplina.id}`])
+    .find(item => item && item[preVisuStatus] != null);
+  const resultado = (aluno.listaResultados || []).find(item => {
+    const nome = (item.nomePeriodo || '').toLowerCase();
+    return nome.includes(tipoPeriodo) && nome.includes(numeroPeriodo) && !ehResultadoER(nome);
+  });
+
+  const toComparableScore = value => {
+    const raw = String(value ?? '').trim().replace(',', '.');
+    if (!raw) return null;
+    const score = Number(raw);
+    return Number.isFinite(score) ? Number(score.toFixed(1)) : null;
+  };
+  const aproveitamento = toComparableScore(calculo?.[preVisuStatus]);
+  const notaSalva = toComparableScore(resultado?.resultado);
+  const idPeriodo = resultado?.idPeriodo ?? resultado?.idPeriodoAvaliacao ?? resultado?.periodoId;
+  const idAluno = resultado?.idAluno ?? aluno.matricula ?? aluno.idAluno ?? aluno.id;
+
+  if (!calculo || aproveitamento == null || !resultado || idPeriodo == null ||
+    resultado.idArea == null || resultado.tpExpRes == null || idAluno == null) return null;
+
+  return {
+    aluno,
+    resultado,
+    idPeriodo,
+    idAluno,
+    aproveitamento: aproveitamento.toFixed(1),
+    alterada: notaSalva == null || notaSalva !== aproveitamento
+  };
+}
+
+function turmaTemNotasPreVisualizadasNaoSalvas(disciplina, turmaId) {
+  return getAlunosAtivos(disciplina.alunos || []).some(aluno =>
+    obterNotaPreVisualizadaNaoSalva(aluno, disciplina, turmaId)?.alterada
+  );
+}
+
 function renderDisciplina(disc, turmaNome, turmaId) {
   const alunos = disc.alunos || [];
   const disciplina = disc.disciplina || 'Disciplina';
@@ -588,7 +636,26 @@ function renderDisciplina(disc, turmaNome, turmaId) {
     openChartsModal(disc, turmaNome);
   });
 
-  const headerDiv = createEl('div', { className: 'turma-header' }, [headerInfoDiv, chartBtn]);
+  const headerActions = [chartBtn];
+  if (turmaTemNotasPreVisualizadasNaoSalvas(disc, turmaId)) {
+    const savePreviewBtn = createEl('button', {
+      type: 'button',
+      className: 'chart-btn preview-save-btn',
+      title: `Salvar notas da pré-visualização (${preVisuStatus}) nesta turma`,
+      'aria-label': `Salvar notas da pré-visualização para ${turmaNome} — ${disciplina}`,
+      innerHTML: '<i data-lucide="save"></i>'
+    });
+    savePreviewBtn.hidden = !periodoEdicaoAtivo;
+    savePreviewBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      salvarPreVisualizacaoDaTurma(disc, turmaId, savePreviewBtn);
+    });
+    headerActions.unshift(savePreviewBtn);
+  }
+  const headerDiv = createEl('div', { className: 'turma-header' }, [
+    headerInfoDiv,
+    createEl('div', { className: 'turma-header-actions' }, headerActions)
+  ]);
 
   return createEl('div', { className: 'turma-card-content', dataset: { disciplinaNome: disciplina, turmaNome: turmaNome } }, [
     headerDiv,
@@ -1562,6 +1629,89 @@ async function carregarPreVisualizacaoPeriodo(periodoStr) {
     console.error("[Dashboard] Erro ao carregar pré-visualização:", err);
     alert(`Erro ao calcular pré-visualização: ${err.message || err}`);
     preVisuCalculos = {};
+  }
+}
+
+async function salvarPreVisualizacaoDaTurma(disciplina, turmaId, button) {
+  const payloadPorPeriodo = new Map();
+  let ignorados = 0;
+
+  for (const aluno of getAlunosAtivos(disciplina.alunos || [])) {
+    const candidata = obterNotaPreVisualizadaNaoSalva(aluno, disciplina, turmaId);
+    if (!candidata?.alterada) {
+      if (!candidata) ignorados++;
+      continue;
+    }
+
+    const { resultado, idPeriodo, idAluno, aproveitamento } = candidata;
+    const item = {
+      idAluno,
+      idTurma: turmaId,
+      idDisciplina: disciplina.id,
+      idProfessor: dashboardData.idRecHumano,
+      idPeriodo,
+      idArea: resultado.idArea,
+      aproveitamento,
+      tpExpRes: resultado.tpExpRes,
+      area: resultado.area ?? false
+    };
+    if (item.idAluno == null) {
+      ignorados++;
+      continue;
+    }
+
+    if (!payloadPorPeriodo.has(String(idPeriodo))) payloadPorPeriodo.set(String(idPeriodo), []);
+    payloadPorPeriodo.get(String(idPeriodo)).push({ item, aluno, resultado });
+  }
+
+  const total = [...payloadPorPeriodo.values()].reduce((count, lote) => count + lote.length, 0);
+  if (!total) {
+    showToast('Não há notas desta turma com os dados necessários para salvar.', 'warning');
+    return;
+  }
+
+  button.disabled = true;
+  button.innerHTML = '<i data-lucide="loader-circle"></i>';
+  if (window.lucide) lucide.createIcons({ nodes: [button] });
+
+  let salvos = 0;
+  const falhas = [];
+  for (const lote of payloadPorPeriodo.values()) {
+    try {
+      const resposta = await gravarResultadoPeriodoEmLista(lote.map(registro => registro.item));
+      const falhaApi = (Array.isArray(resposta) ? resposta : [resposta])
+        .find(item => item?.falhou === true);
+      if (falhaApi) throw new Error(falhaApi.mensagem || falhaApi.message || 'A API recusou o salvamento.');
+
+      for (const registro of lote) {
+        const { aluno, resultado, item } = registro;
+        resultado.resultado = item.aproveitamento;
+        let nota = (aluno.notas || []).find(n =>
+          (n.trimestre || n.nomePeriodo) === resultado.nomePeriodo
+        );
+        if (!nota) {
+          aluno.notas ||= [];
+          nota = { trimestre: resultado.nomePeriodo, nomePeriodo: resultado.nomePeriodo };
+          aluno.notas.push(nota);
+        }
+        nota.nota = item.aproveitamento.replace('.', ',');
+        delete nota.originalNota;
+        delete nota.isPreVisAdded;
+        delete aluno.originalMediaFinal;
+        aluno.mediaFinal = calcularMediaFinal(aluno.listaResultados || []);
+        salvos++;
+      }
+    } catch (error) {
+      console.error('[Dashboard] Falha ao salvar notas da pré-visualização:', error);
+      falhas.push(error.message);
+    }
+  }
+
+  renderApp();
+  if (falhas.length) {
+    showToast(`${salvos} nota(s) salva(s); houve falha em ${falhas.length} lote(s). ${falhas[0]}`, 'error');
+  } else {
+    showToast(`${salvos} nota(s) salva(s) na lista da turma.${ignorados ? ` ${ignorados} aluno(s) ignorado(s) por falta de cálculo ou dados do período.` : ''}`, 'success');
   }
 }
 

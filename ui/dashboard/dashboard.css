@@ -796,6 +796,28 @@ button:hover {
   margin-top: 2px;
 }
 
+.turma-header-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.chart-btn.preview-save-btn {
+  color: var(--primary);
+  border-color: color-mix(in srgb, var(--primary) 35%, var(--border));
+}
+
+.chart-btn.preview-save-btn:hover {
+  background: color-mix(in srgb, var(--primary) 10%, var(--surface));
+  border-color: var(--primary);
+  color: var(--primary);
+}
+
+.chart-btn.preview-save-btn[hidden] {
+  display: none;
+}
+
 /* ========================================
    TABLE
    ======================================== */
