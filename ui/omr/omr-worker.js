@@ -40,6 +40,59 @@ function toGrayscale(data, w, h) {
   return gray;
 }
 
+// Remove variações lentas de iluminação (sombras) estimando o papel ao redor
+// de cada pixel com uma média em caixa separável. O raio é proporcional à foto
+// para acompanhar sombras amplas sem apagar traços de lápis e os fiduciais.
+function normalizeIllumination(gray, w, h) {
+  const size = w * h;
+  const radius = Math.max(8, Math.min(64, Math.round(Math.min(w, h) * 0.02)));
+  const horizontal = new Float32Array(size);
+  const normalized = new Uint8Array(size);
+  const targetPaper = 220;
+
+  for (let y = 0; y < h; y++) {
+    const row = y * w;
+    let sum = 0;
+    let count = 0;
+    for (let x = -radius; x <= radius; x++) {
+      if (x >= 0 && x < w) {
+        sum += gray[row + x];
+        count++;
+      }
+    }
+    for (let x = 0; x < w; x++) {
+      horizontal[row + x] = sum / count;
+      const leaving = x - radius;
+      const entering = x + radius + 1;
+      if (leaving >= 0) { sum -= gray[row + leaving]; count--; }
+      if (entering < w) { sum += gray[row + entering]; count++; }
+    }
+  }
+
+  for (let x = 0; x < w; x++) {
+    let sum = 0;
+    let count = 0;
+    for (let y = -radius; y <= radius; y++) {
+      if (y >= 0 && y < h) {
+        sum += horizontal[y * w + x];
+        count++;
+      }
+    }
+    for (let y = 0; y < h; y++) {
+      const i = y * w + x;
+      const localPaper = Math.max(sum / count, 32);
+      normalized[i] = Math.max(0, Math.min(255, Math.round(gray[i] * targetPaper / localPaper)));
+
+      const leaving = y - radius;
+      const entering = y + radius + 1;
+      if (leaving >= 0) { sum -= horizontal[leaving * w + x]; count--; }
+      if (entering < h) { sum += horizontal[entering * w + x]; count++; }
+    }
+  }
+
+  return normalized;
+}
+
 // ─── 2. Binarização (Otsu) ────────────────────────────────────────────────────
 function otsuThreshold(gray) {
   const hist = new Array(256).fill(0);
@@ -337,10 +390,13 @@ function bilinearPoint(u, v, tl, tr, bl, br) {
 // ─── 5. Amostragem de Densidade de Bolha ─────────────────────────────────────
 function sampleBubble(bin, w, h, cx, cy, r) {
   let total = 0, black = 0;
-  const ir = Math.ceil(r);
+  // Mede o interior da bolha, excluindo o contorno impresso, que também é
+  // escuro nas alternativas não preenchidas.
+  const sampleR = r * 0.62;
+  const ir = Math.ceil(sampleR);
   for (let dy = -ir; dy <= ir; dy++) {
     for (let dx = -ir; dx <= ir; dx++) {
-      if (dx * dx + dy * dy > r * r) continue;
+      if (dx * dx + dy * dy > sampleR * sampleR) continue;
       const px = Math.round(cx + dx);
       const py = Math.round(cy + dy);
       if (px < 0 || px >= w || py < 0 || py >= h) continue;
@@ -465,9 +521,10 @@ function processOMR(imageData, w, h) {
   self.postMessage({ progress: 10, status: 'Convertendo para escala de cinza...' });
   const gray = toGrayscale(imageData, w, h);
 
-  self.postMessage({ progress: 25, status: 'Binarizando imagem (Otsu)...' });
-  const thresh = otsuThreshold(gray);
-  const bin = binarize(gray, thresh);
+  self.postMessage({ progress: 25, status: 'Compensando sombras e binarizando imagem...' });
+  const correctedGray = normalizeIllumination(gray, w, h);
+  const thresh = otsuThreshold(correctedGray);
+  const bin = binarize(correctedGray, thresh);
 
   self.postMessage({ progress: 40, status: 'Detectando marcadores fiduciais...' });
 

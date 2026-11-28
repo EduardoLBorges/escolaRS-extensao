@@ -1425,6 +1425,45 @@ async function rotateCurrentFoto(direction) {
 }
 
 function initStep3() {
+  const reviewCanvas = document.getElementById('reviewCanvas');
+  if (reviewCanvas) {
+    const panel = reviewCanvas.closest('.review-image-panel');
+    const lens = document.createElement('canvas');
+    const lensSize = 160;
+    const zoom = 4;
+    lens.className = 'review-magnifier';
+    lens.width = lens.height = lensSize * 2;
+    lens.style.width = `${lensSize}px`;
+    lens.style.height = `${lensSize}px`;
+    lens.setAttribute('aria-hidden', 'true');
+    panel.appendChild(lens);
+
+    const lensCtx = lens.getContext('2d');
+    const hideLens = () => { lens.style.display = 'none'; };
+    reviewCanvas.title = 'Passe o mouse sobre a imagem para ampliar';
+    reviewCanvas.addEventListener('mousemove', (event) => {
+      const rect = reviewCanvas.getBoundingClientRect();
+      if (!rect.width || !rect.height || !reviewCanvas.width || !reviewCanvas.height) return;
+
+      const x = (event.clientX - rect.left) * reviewCanvas.width / rect.width;
+      const y = (event.clientY - rect.top) * reviewCanvas.height / rect.height;
+      const sourceW = lens.width / zoom * reviewCanvas.width / rect.width;
+      const sourceH = lens.height / zoom * reviewCanvas.height / rect.height;
+      const sx = Math.max(0, Math.min(reviewCanvas.width - sourceW, x - sourceW / 2));
+      const sy = Math.max(0, Math.min(reviewCanvas.height - sourceH, y - sourceH / 2));
+      const panelRect = panel.getBoundingClientRect();
+
+      lensCtx.clearRect(0, 0, lens.width, lens.height);
+      lensCtx.imageSmoothingEnabled = true;
+      lensCtx.imageSmoothingQuality = 'high';
+      lensCtx.drawImage(reviewCanvas, sx, sy, sourceW, sourceH, 0, 0, lens.width, lens.height);
+      lens.style.left = `${event.clientX - panelRect.left - lensSize / 2}px`;
+      lens.style.top = `${event.clientY - panelRect.top - lensSize / 2}px`;
+      lens.style.display = 'block';
+    });
+    reviewCanvas.addEventListener('mouseleave', hideLens);
+  }
+
   const toggleBtn = document.getElementById('btnToggleReviewView');
   if (toggleBtn) {
     toggleBtn.addEventListener('click', () => {

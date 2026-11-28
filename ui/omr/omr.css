@@ -486,6 +486,20 @@ header h1 {
 .review-image-panel canvas {
   max-width: 100%; max-height: 70vh; width: auto; height: auto;
   object-fit: contain; box-shadow: var(--shadow-md); border-radius: 4px;
+  cursor: none;
+}
+.review-image-panel .review-magnifier {
+  display: none;
+  position: absolute;
+  z-index: 8;
+  max-width: none;
+  max-height: none;
+  width: 160px;
+  height: 160px;
+  border: 2px solid #fff;
+  border-radius: 50%;
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.55);
+  pointer-events: none;
 }
 
 .review-data-panel { display: flex; flex-direction: column; gap: 16px; }
