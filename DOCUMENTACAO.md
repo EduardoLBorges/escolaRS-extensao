@@ -191,7 +191,7 @@ Todos os caminhos são relativos à base acima.
 | `GET` | `/v2/calcularAproveitamentos/professor/{idRecHumano}/turma/{turmaId}/disciplina/{discId}/periodo/{periodoId}/area/false` | Professor, turma, disciplina e período | Calcula aproveitamentos. O cliente consome `calculosAproveitamentos`, incluindo soma, média e IDs de aluno. |
 | `POST` | `/chamada` | Objeto JSON | Cria ou atualiza frequência e conteúdo da aula. |
 | `POST` | `/registrarResultadoInstrumentoLista` | Array JSON | Grava resultados de instrumentos, em lotes de até 20 itens. |
-| `POST` | `/gravarResultadoPeriodoEmLista` | Array JSON | Grava resultados de período. |
+| `POST` | `/gravarResultadoPeriodoEmLista/turma/{idTurma}/disciplina/{idDisciplina}/rh/{idProfessor}/periodo/{idPeriodo}` | Array JSON | Grava resultados de período. |
 
 ### Estruturas GET observadas
 
@@ -216,7 +216,7 @@ Array de itens enviado em lotes de até 20. O fluxo de planilha monta cada item 
 
 #### `/gravarResultadoPeriodoEmLista`
 
-Array de itens com `idAluno`, `idTurma`, `idDisciplina`, `idProfessor`, `idPeriodo`, `idArea`, `aproveitamento` (string ou `null`), `tpExpRes` e `area` (boolean). Para períodos de recuperação (ER), o dashboard também exige `idAproveitAval` e `idResultadoPeriodo`; quando disponíveis, esses campos são enviados para os demais períodos.
+Array de itens com `idAluno`, `idTurma`, `idDisciplina`, `idProfessor`, `idPeriodo`, `idArea`, `aproveitamento` (string ou `null`), `tpExpRes` e `area` (boolean). A chamada usa a rota `/gravarResultadoPeriodoEmLista/turma/{idTurma}/disciplina/{idDisciplina}/rh/{idProfessor}/periodo/{idPeriodo}`; todos os itens enviados em lote compartilham esses identificadores de rota.
 
 ### Respostas POST observadas
 

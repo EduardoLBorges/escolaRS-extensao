@@ -1023,10 +1023,28 @@ function atualizarToastSalvarResultados() {
   }
   toast.replaceChildren(
     createEl('span', {}, [`${resultadosPeriodoAlterados.size} alteração(ões) não salvas`]),
+    createEl('button', { type: 'button', className: 'period-discard-button', innerHTML: '<i data-lucide="undo-2"></i> Descartar alterações' }),
     createEl('button', { type: 'button', className: 'period-save-button', innerHTML: '<i data-lucide="save"></i> Salvar alterações' })
   );
-  toast.querySelector('button').addEventListener('click', salvarResultadosPeriodoAlterados);
+  toast.querySelector('.period-discard-button').addEventListener('click', descartarResultadosPeriodoAlterados);
+  toast.querySelector('.period-save-button').addEventListener('click', salvarResultadosPeriodoAlterados);
   if (window.lucide) lucide.createIcons({ nodes: [toast] });
+}
+
+async function descartarResultadosPeriodoAlterados() {
+  const alteracoes = [...resultadosPeriodoAlterados.values()];
+  if (!alteracoes.length) return;
+
+  closeActiveNotaTooltip();
+  for (const alteracao of alteracoes) {
+    resultadosPeriodoAlterados.delete(alteracao.key);
+    aplicarNotaPendenteLocal(alteracao.aluno, alteracao.resultado, alteracao.originalNota);
+  }
+
+  await persistirResultadosPeriodoPendentes();
+  renderApp();
+  atualizarToastSalvarResultados();
+  showToast(`${alteracoes.length} alteração(ões) descartada(s).`, 'info');
 }
 
 function showToast(message, type = 'info') {
@@ -1069,23 +1087,12 @@ async function salvarResultadosPeriodoAlterados(e) {
       tpExpRes: resultado.tpExpRes,
       area: resultado.area ?? false
     };
-    // A API exige esses identificadores extras para gravar resultados de ER.
-    if (ehResultadoER(resultado.nomePeriodo)) {
-      if (resultado.idAproveitAval != null) item.idAproveitAval = resultado.idAproveitAval;
-      if (resultado.idResultadoPeriodo != null) item.idResultadoPeriodo = resultado.idResultadoPeriodo;
-    }
     return item;
   });
 
   const camposObrigatorios = ['idAluno', 'idTurma', 'idDisciplina', 'idProfessor', 'idPeriodo', 'idArea', 'tpExpRes'];
   const itensComAlteracao = payload.map((item, index) => ({ item, alteracao: alteracoes[index] }));
-  const camposAusentes = ({ item, alteracao }) => {
-    const obrigatorios = [...camposObrigatorios];
-    if (ehResultadoER(alteracao.resultado.nomePeriodo)) {
-      obrigatorios.push('idAproveitAval', 'idResultadoPeriodo');
-    }
-    return obrigatorios.filter(campo => item[campo] == null || item[campo] === '');
-  };
+  const camposAusentes = ({ item }) => camposObrigatorios.filter(campo => item[campo] == null || item[campo] === '');
   const resultadosInvalidos = itensComAlteracao.filter(registro => camposAusentes(registro).length);
   const resultadosValidos = itensComAlteracao.filter(registro => !camposAusentes(registro).length);
 
@@ -1109,32 +1116,34 @@ async function salvarResultadosPeriodoAlterados(e) {
   button.disabled = true;
   button.innerHTML = '<i data-lucide="loader-circle"></i> Salvando…';
   if (window.lucide) lucide.createIcons({ nodes: [button] });
-  const payloadPorTurma = new Map();
+  const payloadPorRota = new Map();
   for (const registro of resultadosValidos) {
     const { item } = registro;
-    const turmaId = String(item.idTurma);
-    if (!payloadPorTurma.has(turmaId)) payloadPorTurma.set(turmaId, []);
-    payloadPorTurma.get(turmaId).push(registro);
+    const routeKey = [item.idTurma, item.idDisciplina, item.idProfessor, item.idPeriodo].map(String).join('_');
+    if (!payloadPorRota.has(routeKey)) payloadPorRota.set(routeKey, []);
+    payloadPorRota.get(routeKey).push(registro);
   }
 
   let salvos = 0;
-  let descartadosPorErro = 0;
-  for (const registrosTurma of payloadPorTurma.values()) {
+  let pendentesPorErro = 0;
+  const errosSalvar = [];
+  for (const registrosRota of payloadPorRota.values()) {
     try {
-      await gravarResultadoPeriodoEmLista(registrosTurma.map(({ item }) => item));
-      for (const { alteracao } of registrosTurma) {
+      const resposta = await gravarResultadoPeriodoEmLista(registrosRota.map(({ item }) => item));
+      const falhaApi = (Array.isArray(resposta) ? resposta : [resposta])
+        .find(item => item?.falhou === true);
+      if (falhaApi) throw new Error(falhaApi.mensagem || falhaApi.message || 'A API recusou o salvamento.');
+
+      for (const { alteracao } of registrosRota) {
         alteracao.resultado.resultado = alteracao.aproveitamento;
         resultadosPeriodoAlterados.delete(alteracao.key);
         aplicarNotaPendenteLocal(alteracao.aluno, alteracao.resultado, alteracao.aproveitamento);
         salvos++;
       }
     } catch (error) {
-      console.error(`[Dashboard] Erro ao salvar resultados da turma ${registrosTurma[0].item.idTurma}; alterações descartadas:`, error);
-      for (const { alteracao } of registrosTurma) {
-        resultadosPeriodoAlterados.delete(alteracao.key);
-        aplicarNotaPendenteLocal(alteracao.aluno, alteracao.resultado, alteracao.originalNota);
-        descartadosPorErro++;
-      }
+      console.error(`[Dashboard] Erro ao salvar resultados da rota ${registrosRota[0].item.idTurma}/${registrosRota[0].item.idDisciplina}/${registrosRota[0].item.idPeriodo}; alterações mantidas para nova tentativa:`, error);
+      errosSalvar.push(error.message);
+      pendentesPorErro += registrosRota.length;
     }
   }
 
@@ -1142,8 +1151,8 @@ async function salvarResultadosPeriodoAlterados(e) {
   closeActiveNotaTooltip();
   renderApp();
   atualizarToastSalvarResultados();
-  if (descartadosPorErro) {
-    showToast(`${salvos} resultado(s) salvo(s); ${descartadosPorErro} alteração(ões) descartada(s) após erro.`, 'error');
+  if (pendentesPorErro) {
+    showToast(`${salvos} resultado(s) salvo(s); ${pendentesPorErro} alteração(ões) continuam pendentes. ${errosSalvar[0] || ''}`, 'error');
   } else {
     showToast(`${salvos} resultado(s) salvo(s).`, 'success');
   }

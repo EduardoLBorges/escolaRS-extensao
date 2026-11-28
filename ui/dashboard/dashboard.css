@@ -1443,6 +1443,30 @@ tr:hover td {
   cursor: pointer;
 }
 
+.period-discard-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 8px 11px;
+  background: var(--surface);
+  color: var(--text-main);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.period-discard-button:hover {
+  background: var(--bg-color);
+}
+
+.period-save-button svg,
+.period-discard-button svg {
+  width: 15px;
+  height: 15px;
+}
+
 .period-save-button:disabled {
   opacity: .65;
   cursor: wait;

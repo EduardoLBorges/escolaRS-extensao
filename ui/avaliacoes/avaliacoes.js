@@ -658,6 +658,15 @@ document.addEventListener('DOMContentLoaded', async () => {
     const openOMRModal = () => {
         if (!omrModal) return;
         omrModal.classList.remove('hidden');
+        omrModal.querySelectorAll('.tab-nav-btn').forEach(btn => {
+            const active = btn.dataset.tab === 'leitor';
+            btn.classList.toggle('active', active);
+        });
+        omrModal.querySelectorAll('.tab-content').forEach(tab => {
+            const active = tab.id === 'tab-leitor';
+            tab.classList.toggle('active', active);
+            tab.classList.toggle('hidden', !active);
+        });
         if (window.lucide) window.lucide.createIcons();
         if (typeof window.atualizarPreviewGrade === 'function') {
             window.atualizarPreviewGrade();

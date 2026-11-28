@@ -143,7 +143,7 @@ function initStep1() {
   // Botão e Select de Gabaritos Salvos
   const btnSalvar = document.getElementById('btnSalvarGabarito');
   if (btnSalvar) {
-    btnSalvar.addEventListener('click', () => salvarGabaritoAtual(false));
+    btnSalvar.addEventListener('click', () => salvarGabaritoAtual());
   }
 
   const selSalvos = document.getElementById('selGabaritosSalvos');
@@ -184,9 +184,6 @@ function initStep1() {
       showToast('Selecione o instrumento de avaliação antes de continuar.', 'warning'); return;
     }
 
-    // Auto-salva silenciosamente o gabarito para este instrumento
-    await salvarGabaritoAtual(true);
-
     goToStep(2);
   });
 }
@@ -219,11 +216,11 @@ async function loadGabaritosSalvosList(autoSelectId = null) {
   }
 }
 
-async function salvarGabaritoAtual(silent = false) {
+async function salvarGabaritoAtual() {
   collectFormaAnswers();
 
   if (!state.formas.length) {
-    if (!silent) showToast('Nenhuma forma de gabarito para salvar.', 'warning');
+    showToast('Nenhuma forma de gabarito para salvar.', 'warning');
     return null;
   }
 
@@ -240,12 +237,9 @@ async function salvarGabaritoAtual(silent = false) {
   }
   defaultNome += ` (${nq}Q - ${state.formas.length} forma${state.formas.length > 1 ? 's' : ''})`;
 
-  let nome = defaultNome;
-  if (!silent) {
-    const input = prompt('Digite um nome para este gabarito:', defaultNome);
-    if (input === null) return null; // Usuário cancelou
-    if (input.trim()) nome = input.trim();
-  }
+  const input = prompt('Digite um nome para este gabarito:', defaultNome);
+  if (input === null) return null; // Usuário cancelou
+  const nome = input.trim() || defaultNome;
 
   const newGab = {
     id: 'gab_' + (state.instrumento ? `instr_${state.instrumento}` : `manual_${Date.now()}`),
@@ -266,7 +260,10 @@ async function salvarGabaritoAtual(silent = false) {
     // Para salvas manuais (sem instrumento), só remove o mesmo ID exato.
     // Para salvas com instrumento, remove qualquer gabarito anterior daquele instrumento.
     if (state.instrumento) {
-      gabaritos = gabaritos.filter(g => g.id !== newGab.id && g.instrumentoId !== state.instrumento);
+      const instrumentoId = String(state.instrumento);
+      gabaritos = gabaritos.filter(g =>
+        String(g.id) !== newGab.id && String(g.instrumentoId) !== instrumentoId
+      );
     } else {
       gabaritos = gabaritos.filter(g => g.id !== newGab.id);
     }
@@ -276,9 +273,7 @@ async function salvarGabaritoAtual(silent = false) {
     await loadGabaritosSalvosList(newGab.id);
   }
 
-  if (!silent) {
-    showToast(`Gabarito "${nome}" salvo com sucesso!`, 'success');
-  }
+  showToast(`Gabarito "${nome}" salvo com sucesso!`, 'success');
 
   return newGab;
 }
@@ -1140,18 +1135,38 @@ function renderReview() {
 
   // Dropdown de alunos
   const alunoSel = document.getElementById('reviewAluno');
-  alunoSel.innerHTML = '<option value="">— Selecione o aluno —</option>';
-  state.turmaAlunos.forEach(a => {
-    const opt = document.createElement('option');
-    opt.value = a.matricula;
-    opt.textContent = `${a.nome} (${a.matricula})`;
-    alunoSel.appendChild(opt);
-  });
+  const renderAlunoOptions = () => {
+    const selectedByOtherPhotos = new Set(
+      state.resultados
+        .filter(result => result !== r && result.alunoMatricula != null)
+        .map(result => String(result.alunoMatricula))
+    );
+    if (r.alunoMatricula != null) selectedByOtherPhotos.add(String(r.alunoMatricula));
+
+    alunoSel.innerHTML = '<option value="">— Selecione o aluno —</option>';
+    const alreadySelected = document.createElement('optgroup');
+    alreadySelected.label = 'Já selecionados';
+    const remainingStudents = document.createElement('optgroup');
+    remainingStudents.label = 'Alunos';
+
+    state.turmaAlunos.forEach(aluno => {
+      const opt = document.createElement('option');
+      opt.value = aluno.matricula;
+      opt.textContent = `${aluno.nome} (${aluno.matricula})`;
+      (selectedByOtherPhotos.has(String(aluno.matricula)) ? alreadySelected : remainingStudents).appendChild(opt);
+    });
+
+    if (remainingStudents.children.length) alunoSel.appendChild(remainingStudents);
+    if (alreadySelected.children.length) alunoSel.appendChild(alreadySelected);
+    alunoSel.value = r.alunoMatricula == null ? '' : String(r.alunoMatricula);
+  };
+  renderAlunoOptions();
 
   alunoSel.onchange = () => {
     const aluno = state.turmaAlunos.find(a => String(a.matricula) === alunoSel.value);
     r.alunoMatricula = aluno?.matricula || null;
     r.alunoNome = aluno?.nome || null;
+    renderAlunoOptions();
   };
 
   // Botões de Rádio (Flexbox) para Formas do Gabarito

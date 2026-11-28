@@ -335,10 +335,29 @@ async function registrarResultadoInstrumentoLista(payload) {
  *   area: boolean           // ex: false
  * }
  *
- * @param {Array<Object>|Object} payload - Lista de resultados ou objeto único a ser gravado
+ * @param {Array<Object>|Object} payload - Lista de resultados ou objeto único; todos os itens devem compartilhar turma, disciplina, professor e período
  * @returns {Promise<Object>} Resposta da API
  */
 async function gravarResultadoPeriodoEmLista(payload) {
   const body = Array.isArray(payload) ? payload : [payload];
-  return fetchEscolaRS(`gravarResultadoPeriodoEmLista`, { method: 'POST', body });
+  const primeiro = body[0];
+  if (!primeiro || ['idTurma', 'idDisciplina', 'idProfessor', 'idPeriodo'].some(campo => primeiro[campo] == null)) {
+    throw new Error('Não foi possível salvar os resultados: faltam os identificadores de turma, disciplina, professor ou período.');
+  }
+
+  const mesmaRota = body.every(item =>
+    String(item.idTurma) === String(primeiro.idTurma) &&
+    String(item.idDisciplina) === String(primeiro.idDisciplina) &&
+    String(item.idProfessor) === String(primeiro.idProfessor) &&
+    String(item.idPeriodo) === String(primeiro.idPeriodo)
+  );
+  if (!mesmaRota) {
+    throw new Error('Os resultados precisam pertencer à mesma turma, disciplina, professor e período.');
+  }
+
+  const endpoint = `gravarResultadoPeriodoEmLista/turma/${encodeURIComponent(primeiro.idTurma)}` +
+    `/disciplina/${encodeURIComponent(primeiro.idDisciplina)}` +
+    `/rh/${encodeURIComponent(primeiro.idProfessor)}` +
+    `/periodo/${encodeURIComponent(primeiro.idPeriodo)}`;
+  return fetchEscolaRS(endpoint, { method: 'POST', body });
 }
