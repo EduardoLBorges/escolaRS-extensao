@@ -363,6 +363,13 @@ class TabController {
                     inp.value = prevVal;
                     inp.setAttribute('data-id-aluno', alu.matricula);
                     inp.setAttribute('data-id-inst', ins.id);
+                    const resultadoExistente = alu.idResultados?.[ins.id];
+                    if (resultadoExistente?.idResultadoInstrumento != null) {
+                        inp.setAttribute('data-id-resultado', resultadoExistente.idResultadoInstrumento);
+                    }
+                    if (resultadoExistente?.dataRealizacao) {
+                        inp.setAttribute('data-data-resultado', resultadoExistente.dataRealizacao);
+                    }
                     inp.setAttribute('data-original-val', prevVal);
                     
                     let dataParaEnvio = ins.dataAplicacao || ins.dataRealizacao || ins.data;
@@ -382,6 +389,15 @@ class TabController {
                     inp.setAttribute('data-data-realizacao', dataParaEnvio);
                     
                     inp.addEventListener('input', () => this.registrarMudanca(inp));
+                    inp.addEventListener('keydown', (e) => {
+                        if (e.key !== '[' && e.key !== ']') return;
+                        e.preventDefault();
+
+                        const atual = inp.value.trim() === '' ? 0 : Number(inp.value);
+                        const incremento = e.key === '[' ? 0.5 : -0.5;
+                        inp.value = String(Math.min(10, Math.max(0, atual + incremento)));
+                        inp.dispatchEvent(new Event('input', { bubbles: true }));
+                    });
                     
                     td.appendChild(inp);
                     tr.appendChild(td);
@@ -402,14 +418,19 @@ class TabController {
         
         const key = `${idA}-${idI}`;
         
-        if (nV !== oV && nV !== '') {
+        if (nV !== oV) {
             inp.classList.add('changed');
             this.statePayloads[key] = {
                 payload: {
                     idInstrumento: parseInt(idI, 10),
                     idAluno: parseInt(idA, 10),
-                    dsAproveitamento: parseFloat(nV),
-                    dataRealizacao: dataResolvida 
+                    ...(nV === '' && inp.getAttribute('data-id-resultado')
+                        ? { idResultadoInstrumento: parseInt(inp.getAttribute('data-id-resultado'), 10) }
+                        : {}),
+                    dsAproveitamento: nV === '' ? null : parseFloat(nV),
+                    dataRealizacao: nV === ''
+                        ? (inp.getAttribute('data-data-resultado') || dataResolvida)
+                        : dataResolvida
                 },
                 inputRef: inp
             };
@@ -450,7 +471,7 @@ class TabController {
 
                 item.inputRef.classList.remove('changed');
                 item.inputRef.classList.add('saved');
-                item.inputRef.setAttribute('data-original-val', item.payload.dsAproveitamento);
+                item.inputRef.setAttribute('data-original-val', item.inputRef.value.trim());
                 delete this.statePayloads[ks[index]];
                 setTimeout(() => item.inputRef.classList.remove('saved'), 3000);
             });

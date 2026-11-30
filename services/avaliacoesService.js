@@ -449,7 +449,11 @@ class AvaliacoesService {
             const batch = finalQueue.slice(i, i + PAYLOAD_BATCH);
             try {
                 onLog(`Enviando lote de ${batch.length} notas...`, 'info');
-                await registrarResultadoInstrumentoLista(batch);
+                const resposta = await registrarResultadoInstrumentoLista(batch);
+                if (resposta && (resposta.falhou === true ||
+                    (typeof resposta.codStatusHttp === 'number' && resposta.codStatusHttp !== 0))) {
+                    throw new Error(resposta.mensagem || 'A API recusou o lote de avaliações.');
+                }
                 sent += batch.length;
                 successCount += batch.length;
             } catch (err) {
@@ -575,6 +579,31 @@ class AvaliacoesService {
         const sheetOrig = wbOrig.Sheets[wbOrig.SheetNames[0]];
         const jsonData = XLSX.utils.sheet_to_json(sheetOrig, { header: 1 });
 
+        // O endpoint de gravação precisa do identificador do resultado existente
+        // quando uma nota é apagada (dsAproveitamento: null).
+        const resultadosPorInstrumento = {};
+        await Promise.all(instrumentosApi.map(async (instrumento) => {
+            try {
+                const resposta = await fetchEscolaRS(`listarAproveitamentosInstrumento/${instrumento.id}`);
+                const registros = Array.isArray(resposta) ? resposta :
+                    (resposta && (resposta.resultados || resposta.aproveitamentos || resposta.itens)) || [];
+                resultadosPorInstrumento[instrumento.id] = {};
+                registros.forEach((registro) => {
+                    const idAluno = registro.idAluno ?? registro.matricula;
+                    const idResultado = registro.idResultadoInstrumento ?? registro.id;
+                    if (idAluno != null && idResultado != null) {
+                        resultadosPorInstrumento[instrumento.id][idAluno] = {
+                            idResultadoInstrumento: idResultado,
+                            dataRealizacao: registro.dataRealizacao || registro.dataAplicacao || registro.data || null
+                        };
+                    }
+                });
+            } catch (err) {
+                console.warn(`Não foi possível consultar os resultados do instrumento ${instrumento.id}:`, err);
+                resultadosPorInstrumento[instrumento.id] = {};
+            }
+        }));
+
         let headerRowIndex = -1;
         for (let rowIdx = 0; rowIdx < Math.min(5, jsonData.length); rowIdx++) {
             const row = jsonData[rowIdx];
@@ -646,7 +675,11 @@ class AvaliacoesService {
                     extractRecords.push({
                         matricula: alunoObj.matricula,
                         nome: alunoObj.nomeExibicao,
-                        notas: notasMap
+                        notas: notasMap,
+                        idResultados: Object.fromEntries(instrumentosApi.map(instrumento => [
+                            instrumento.id,
+                            resultadosPorInstrumento[instrumento.id]?.[alunoObj.matricula] ?? null
+                        ]))
                     });
                 }
             }

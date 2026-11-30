@@ -412,6 +412,17 @@
     transition: background-color 0.2s, box-shadow 0.2s;
 }
 
+.grade-input::-webkit-inner-spin-button,
+.grade-input::-webkit-outer-spin-button {
+    -webkit-appearance: none;
+    margin: 0;
+}
+
+.grade-input {
+    appearance: textfield;
+    -moz-appearance: textfield;
+}
+
 .grade-input:focus {
     outline: none;
     background-color: #fff;

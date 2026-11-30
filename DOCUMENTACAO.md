@@ -212,7 +212,7 @@ Objeto com `idTurma`, `idDisciplina`, `idRecHumano`, `idCalenEstab`, `idCurso`, 
 
 #### `/registrarResultadoInstrumentoLista`
 
-Array de itens enviado em lotes de até 20. O fluxo de planilha monta cada item com `idInstrumento`, `idAluno`, `dsAproveitamento` (número) e `dataRealizacao` (data). A captura de requisição contém também `idResultadoInstrumento`, identificador de um resultado existente. O endpoint de consulta `/listarResultadosInstrumento` retorna 404; o fluxo atual não consulta resultados anteriores antes do envio.
+Array de itens enviado em lotes de até 20. O fluxo monta cada item com `idInstrumento`, `idAluno`, `dsAproveitamento` (número ou `null`) e `dataRealizacao` (data); ao atualizar resultado existente, inclui `idResultadoInstrumento`. A grade consulta `/listarAproveitamentosInstrumento/{idInstrumento}` para obter os identificadores e a data dos resultados existentes. `/listarResultadosInstrumento` retorna 404.
 
 #### `/gravarResultadoPeriodoEmLista`
 
