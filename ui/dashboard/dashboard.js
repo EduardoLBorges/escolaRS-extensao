@@ -192,9 +192,7 @@ async function restaurarResultadosPeriodoPendentes() {
             }
             if (!aluno || !resultado) continue;
             const resultIndex = indiceResultado(aluno, resultado);
-            const nota = (aluno.notas || []).find(item =>
-              (item.trimestre || item.nomePeriodo || '') === resultado.nomePeriodo
-            );
+            const nota = encontrarNotaCorrespondente(aluno, resultado);
             const key = `${chaveIdentificadorAluno(aluno)}_${turma.id}_${disciplina.id}_${resultIndex}`;
             resultadosPeriodoAlterados.set(key, {
               key,
@@ -224,14 +222,37 @@ function indiceResultado(aluno, resultado) {
   return (aluno.listaResultados || []).indexOf(resultado);
 }
 
+function encontrarNotaCorrespondente(aluno, resultado) {
+  const notas = aluno.notas || [];
+  const resultadoId = resultado.idResultadoPeriodo ?? resultado.idResultado ?? resultado.id;
+  if (resultadoId != null) {
+    const porId = notas.find(item => {
+      const itemId = item.idResultadoPeriodo ?? item.idResultado ?? item.id;
+      return itemId != null && String(itemId) === String(resultadoId);
+    });
+    if (porId) return porId;
+  }
+
+  const idPeriodo = resultado.idPeriodoAvaliacao ?? resultado.idPeriodo ?? resultado.periodoId;
+  if (idPeriodo != null) {
+    const ehER = ehResultadoER(resultado.nomePeriodo);
+    const porPeriodo = notas.find(item => {
+      const itemIdPeriodo = item.idPeriodoAvaliacao ?? item.idPeriodo ?? item.periodoId;
+      return itemIdPeriodo != null && String(itemIdPeriodo) === String(idPeriodo) &&
+        ehResultadoER(item.nomePeriodo || item.trimestre) === ehER;
+    });
+    if (porPeriodo) return porPeriodo;
+  }
+
+  return notas.find(item => (item.trimestre || item.nomePeriodo || '') === resultado.nomePeriodo);
+}
+
 function chaveIdentificadorAluno(aluno) {
   return aluno.matricula ?? aluno.idAluno ?? aluno.id;
 }
 
 function aplicarNotaPendenteLocal(aluno, resultado, aproveitamento) {
-  const nota = (aluno.notas || []).find(item =>
-    (item.trimestre || item.nomePeriodo || '') === resultado.nomePeriodo
-  );
+  const nota = encontrarNotaCorrespondente(aluno, resultado);
   if (nota) nota.nota = aproveitamento == null ? null : String(aproveitamento).replace('.', ',');
 
   const listaComAlteracoes = (aluno.listaResultados || []).map(item => {
@@ -811,13 +832,13 @@ function toggleNotaTooltip(e, tdElement, aluno, periodo, disciplina) {
   const encontrarResultadoPeriodo = (isER) => (aluno.listaResultados || []).find(r => {
     const nome = (r.nomePeriodo || '').toLowerCase();
     if (!nome.includes(periodoMatch?.[1] || '')) return false;
-    // Algumas respostas do ER vêm nomeadas apenas como "Exame de Recuperação" e
-    // não repetem "Trimestre/Semestre" no nome do período.
     if (isER) return ehResultadoER(nome);
     return nome.includes(tipoPeriodo) && !ehResultadoER(nome);
   });
   const resultadoRegular = encontrarResultadoPeriodo(false);
-  const resultadoER = encontrarResultadoPeriodo(true);
+  const resultadoER = (aluno.listaResultados || []).find(r =>
+    resultadoERDoPeriodo(r, periodo, aluno.listaResultados)
+  );
   // Um ER pode existir antes de receber nota; mantenha a linha visível e editável.
   const temER = notaER !== '--' || Boolean(resultadoER);
   const valorEditavel = (resultado, valor, badgeClass, id) => {
@@ -969,9 +990,7 @@ function toggleNotaTooltip(e, tdElement, aluno, periodo, disciplina) {
         const alteracaoAnterior = resultadosPeriodoAlterados.get(key);
         const notaOriginal = alteracaoAnterior
           ? alteracaoAnterior.originalNota
-          : (aluno.notas || []).find(n =>
-            (n.trimestre || n.nomePeriodo || '') === result.nomePeriodo
-          )?.nota;
+          : encontrarNotaCorrespondente(aluno, result)?.nota;
         const raw = input.value.trim().replace(',', '.');
         const originalRaw = String(result.resultado ?? '').trim().replace(',', '.');
         if (raw === '') {
@@ -2073,7 +2092,9 @@ function renderChart(chartId, container, alunos, periodos) {
  */
 function getNotaParaGrafico(aluno, selectedPeriod) {
   if (!selectedPeriod) {
-    return aluno.mediaFinal > 0 ? aluno.mediaFinal : null;
+    return aluno.mediaFinal != null && Number.isFinite(Number(aluno.mediaFinal))
+      ? Number(aluno.mediaFinal)
+      : null;
   }
   const notaTxt = getNotaTexto(aluno.notas, selectedPeriod);
   if (notaTxt === '--') return null;

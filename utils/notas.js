@@ -16,7 +16,9 @@ const SOMA_PESOS_TRIMESTRE = PESOS_TRIMESTRE.reduce((a, b) => a + b, 0);
  * @returns {boolean}
  */
 function isNotaValida(valor) {
-  return valor && valor !== '--' && valor !== '-';
+  if (valor === null || valor === undefined) return false;
+  const texto = String(valor).trim();
+  return texto !== '' && texto !== '--' && texto !== '-' && Number.isFinite(parseNota(texto));
 }
 
 /**
@@ -32,6 +34,38 @@ function parseNota(valor) {
 function ehResultadoER(nomePeriodo) {
   const nome = String(nomePeriodo || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
   return /(^|[^a-z])er([^a-z]|$)/.test(nome) || nome.includes('exame') || nome.includes('recuperacao');
+}
+
+function identificadorPeriodoResultado(resultado) {
+  return resultado?.idPeriodoAvaliacao ?? resultado?.idPeriodo ?? resultado?.periodoId;
+}
+
+function resultadoRegularDoPeriodo(resultado, periodo) {
+  const nome = String(resultado?.nomePeriodo || resultado?.trimestre || '').toLowerCase();
+  const periodoLower = String(periodo || '').toLowerCase();
+  const numero = periodoLower.match(/\d+/)?.[0];
+  if (!numero || ehResultadoER(nome) || !nome.includes(numero)) return false;
+  if (periodoLower.includes('sem')) return nome.includes('sem');
+  if (periodoLower.includes('trim')) return nome.includes('trim');
+  return false;
+}
+
+function resultadoERDoPeriodo(resultado, periodo, lista) {
+  const nome = String(resultado?.nomePeriodo || resultado?.trimestre || '').toLowerCase();
+  if (!ehResultadoER(nome)) return false;
+  const periodoLower = String(periodo || '').toLowerCase();
+  const numero = periodoLower.match(/\d+/)?.[0];
+  if (!numero) return false;
+  if (nome.includes(numero)) {
+    if (periodoLower.includes('sem') && nome.includes('trim')) return false;
+    if (periodoLower.includes('trim') && nome.includes('sem')) return false;
+    return true;
+  }
+
+  const regular = (lista || []).find(item => resultadoRegularDoPeriodo(item, periodo));
+  const idResultado = identificadorPeriodoResultado(resultado);
+  const idRegular = identificadorPeriodoResultado(regular);
+  return idResultado != null && idRegular != null && String(idResultado) === String(idRegular);
 }
 
 /**
@@ -82,33 +116,36 @@ function extrairNotasPorPeriodo(periodos, tipo, indices) {
  * @returns {number|null} Média final (1 casa decimal) ou null se incompleto
  */
 function calcularMediaFinal(listaResultados) {
-  // Cria um mapa dos períodos encontrados para fácil acesso
-  const periodos = {};
-  let temTrimestre = false;
-  let temSemestre = false;
-  
-  for (const resultado of listaResultados) {
-    const nomePeriodo = (resultado.nomePeriodo || '').toLowerCase().trim();
-    const valor = resultado.resultado;
-    
-    if (isNotaValida(valor)) {
-      periodos[nomePeriodo] = parseNota(valor);
-      
-      if (nomePeriodo.includes('trim')) temTrimestre = true;
-      if (nomePeriodo.includes('sem')) temSemestre = true;
-    }
-  }
-  
-  // Se for SEMESTRE (EJA): média simples de 2 semestres
+  // Use a mesma nota efetiva exibida no dashboard, incluindo a regra de ER.
+  const notas = (listaResultados || []).map(resultado => ({
+    ...resultado,
+    trimestre: resultado.nomePeriodo,
+    nota: resultado.resultado
+  }));
+  const periodosRegulares = notas.filter(item => !ehResultadoER(item.nomePeriodo || item.trimestre));
+  const temSemestre = periodosRegulares.some(item => String(item.nomePeriodo || item.trimestre || '').toLowerCase().includes('sem'));
+  const temTrimestre = periodosRegulares.some(item => String(item.nomePeriodo || item.trimestre || '').toLowerCase().includes('trim'));
+
+  const obterNotaExibida = periodo => {
+    const texto = getNotaTexto(notas, periodo);
+    if (texto === '--') return null;
+    const valor = parseNota(String(texto).replace('*', ''));
+    return Number.isFinite(valor) ? valor : null;
+  };
+
+  // EJA: média simples das duas notas semestrais efetivas.
   if (temSemestre && !temTrimestre) {
-    const [sem1, sem2] = extrairNotasPorPeriodo(periodos, 'sem', [1, 2]);
-    if (sem1 < 0 || sem2 < 0) return null;
+    const sem1 = obterNotaExibida('1° Sem');
+    const sem2 = obterNotaExibida('2° Sem');
+    if (sem1 === null || sem2 === null) return null;
     return parseFloat(((sem1 + sem2) / 2).toFixed(1));
   }
-  
-  // Se for TRIMESTRE (regular): média ponderada com pesos [3, 3, 4]
-  const [trim1, trim2, trim3] = extrairNotasPorPeriodo(periodos, 'tri', [1, 2, 3]);
-  if (trim1 < 0 || trim2 < 0 || trim3 < 0) return null;
+
+  // Ensino trimestral: média ponderada das três notas efetivas.
+  const trim1 = obterNotaExibida('1° Trim');
+  const trim2 = obterNotaExibida('2° Trim');
+  const trim3 = obterNotaExibida('3° Trim');
+  if (trim1 === null || trim2 === null || trim3 === null) return null;
 
   const media = (trim1 * PESOS_TRIMESTRE[0] + trim2 * PESOS_TRIMESTRE[1] + trim3 * PESOS_TRIMESTRE[2]) / SOMA_PESOS_TRIMESTRE;
   return parseFloat(media.toFixed(1));
@@ -129,6 +166,7 @@ function processarAluno(aluno) {
     mediaFinal: calcularMediaFinal(listaResultados),
     // Mapeia as notas para o formato esperado pelo dashboard
     notas: listaResultados.map((res) => ({
+      ...res,
       trimestre: res.nomePeriodo,
       nota: res.resultado,
     })),
@@ -388,7 +426,7 @@ function detectarTipoEPeriodos(alunos) {
  * @returns {string}
  */
 function normalizarNota(valor) {
-  if (!valor || valor === '--') return '--';
+  if (valor === null || valor === undefined || valor === '' || valor === '--' || valor === '-') return '--';
   const numValor = parseFloat(String(valor).replace(',', '.'));
   if (isNaN(numValor)) return '--';
   return numValor.toFixed(1).replace('.', ',');
@@ -421,7 +459,7 @@ function getNotaTexto(lista, periodo) {
 
     if (((isSemestre && itemEhSemestre) || (isTrimestre && itemEhTrimestre)) &&
       nomePeriodo.includes(numPeriodo) && !ehResultadoER(nomePeriodo)) {
-      if (item.nota && item.nota !== '--') {
+      if (isNotaValida(item.nota)) {
         periodoValor = item.nota;
         break;
       }
@@ -433,8 +471,8 @@ function getNotaTexto(lista, periodo) {
     const nomePeriodo = (item.trimestre || item.nomePeriodo || '').toLowerCase();
     if (!nomePeriodo) continue;
 
-    if (ehResultadoER(nomePeriodo) && nomePeriodo.includes(numPeriodo)) {
-      if (item.nota && item.nota !== '--') {
+    if (resultadoERDoPeriodo(item, periodo, lista)) {
+      if (isNotaValida(item.nota)) {
         erValor = item.nota;
         break;
       }
@@ -475,13 +513,13 @@ function getNotaValorBruto(lista, periodo, isER) {
     const itemEhTrimestre = nomePeriodo.includes('trim');
 
     if (isER) {
-      if (ehResultadoER(nomePeriodo) && nomePeriodo.includes(numPeriodo)) {
-        return item.nota && item.nota !== '--' ? normalizarNota(item.nota) : '--';
+      if (resultadoERDoPeriodo(item, periodo, lista)) {
+        return isNotaValida(item.nota) ? normalizarNota(item.nota) : '--';
       }
     } else {
       if (((isSemestre && itemEhSemestre) || (isTrimestre && itemEhTrimestre)) &&
         nomePeriodo.includes(numPeriodo) && !ehResultadoER(nomePeriodo)) {
-        return item.nota && item.nota !== '--' ? normalizarNota(item.nota) : '--';
+        return isNotaValida(item.nota) ? normalizarNota(item.nota) : '--';
       }
     }
   }
