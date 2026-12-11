@@ -4,7 +4,6 @@ let periodoEdicaoAtivo = false;
 const resultadosPeriodoAlterados = new Map();
 const resultadosPeriodoFalhas = new Map();
 const STORAGE_RESULTADOS_PERIODO_PENDENTES = 'escolaRsResultadosPeriodoPendentes';
-let persistenciaResultadosPeriodo = Promise.resolve();
 
 const SELECTORS = {
   // Containers
@@ -143,79 +142,17 @@ function loadDashboard(forceRefresh = false) {
   });
 }
 
-function persistirResultadosPeriodoPendentes() {
-  const pendentes = [...resultadosPeriodoAlterados.values()].map(alteracao => ({
-    idAluno: alteracao.resultado.idAluno ?? alteracao.aluno.matricula ?? alteracao.aluno.idAluno ?? alteracao.aluno.id,
-    idTurma: alteracao.disciplina.turmaId,
-    idDisciplina: alteracao.disciplina.id,
-    nomeAluno: alteracao.aluno.nome,
-    nroNaTurma: alteracao.aluno.nroNaTurma,
-    resultIndex: alteracao.resultIndex ?? (alteracao.aluno.listaResultados || []).indexOf(alteracao.resultado),
-    idPeriodo: alteracao.resultado.idPeriodo,
-    idArea: alteracao.resultado.idArea,
-    nomePeriodo: alteracao.resultado.nomePeriodo,
-    aproveitamento: alteracao.aproveitamento
-  }));
-  persistenciaResultadosPeriodo = persistenciaResultadosPeriodo
-    .catch(() => {})
-    .then(() => chrome.storage.local.set({ [STORAGE_RESULTADOS_PERIODO_PENDENTES]: pendentes }))
-    .catch(error => console.error('[Dashboard] Falha ao persistir notas editadas:', error));
-  return persistenciaResultadosPeriodo;
+async function restaurarResultadosPeriodoPendentes() {
+  await removerRascunhosResultadosPeriodo();
 }
 
-async function restaurarResultadosPeriodoPendentes() {
+async function removerRascunhosResultadosPeriodo() {
   try {
-    const armazenado = await chrome.storage.local.get(STORAGE_RESULTADOS_PERIODO_PENDENTES);
-    const pendentes = armazenado[STORAGE_RESULTADOS_PERIODO_PENDENTES] || [];
-    for (const pendente of pendentes) {
-      for (const escola of dashboardData.escolas || []) {
-        for (const turma of escola.turmas || []) {
-          if (String(turma.id) !== String(pendente.idTurma)) continue;
-          for (const disciplina of turma.disciplinas || []) {
-            if (String(disciplina.id) !== String(pendente.idDisciplina)) continue;
-            const aluno = (disciplina.alunos || []).find(item => {
-              const ids = [item.matricula, item.idAluno, item.id, item.listaResultados?.[pendente.resultIndex]?.idAluno];
-              const possuiIdCorrespondente = pendente.idAluno != null && ids.some(id =>
-                id != null && String(id) === String(pendente.idAluno)
-              );
-              return possuiIdCorrespondente || (pendente.idAluno == null &&
-                item.nome === pendente.nomeAluno && String(item.nroNaTurma) === String(pendente.nroNaTurma));
-            });
-            let resultado = aluno?.listaResultados?.[pendente.resultIndex];
-            if (aluno && (!resultado || String(resultado.idPeriodo) !== String(pendente.idPeriodo) ||
-              String(resultado.idArea) !== String(pendente.idArea) ||
-              resultado.nomePeriodo !== pendente.nomePeriodo)) {
-              resultado = aluno.listaResultados.find(item =>
-                String(item.idPeriodo) === String(pendente.idPeriodo) &&
-                String(item.idArea) === String(pendente.idArea) &&
-                item.nomePeriodo === pendente.nomePeriodo
-              );
-            }
-            if (!aluno || !resultado) continue;
-            const resultIndex = indiceResultado(aluno, resultado);
-            const nota = encontrarNotaCorrespondente(aluno, resultado);
-            const key = `${chaveIdentificadorAluno(aluno)}_${turma.id}_${disciplina.id}_${resultIndex}`;
-            resultadosPeriodoAlterados.set(key, {
-              key,
-              aluno,
-              disciplina: { id: disciplina.id, turmaId: turma.id },
-              resultado,
-              periodo: resultado.nomePeriodo,
-              aproveitamento: pendente.aproveitamento,
-              resultIndex,
-              originalNota: nota?.nota,
-              tdElement: null
-            });
-            aplicarNotaPendenteLocal(aluno, resultado, pendente.aproveitamento);
-          }
-        }
-      }
-    }
-    if (resultadosPeriodoAlterados.size !== pendentes.length) {
-      await persistirResultadosPeriodoPendentes();
-    }
+    // A edição fica em memória até a API confirmar; rascunhos locais antigos
+    // também são removidos para não reaparecerem como notas gravadas.
+    await chrome.storage.local.remove(STORAGE_RESULTADOS_PERIODO_PENDENTES);
   } catch (error) {
-    console.error('[Dashboard] Falha ao restaurar notas editadas:', error);
+    console.error('[Dashboard] Falha ao remover rascunhos locais de notas:', error);
   }
 }
 
@@ -681,7 +618,7 @@ function renderDisciplina(disc, turmaNome, turmaId) {
 
   return createEl('div', { className: 'turma-card-content', dataset: { disciplinaNome: disciplina, turmaNome: turmaNome } }, [
     headerDiv,
-    createStudentsTable(alunos, disciplina, { id: disc.id, turmaId })
+    createStudentsTable(alunos, disciplina, { id: disc.id, turmaId, nome: disciplina })
   ]);
 }
 
@@ -1012,7 +949,6 @@ function toggleNotaTooltip(e, tdElement, aluno, periodo, disciplina) {
             aplicarNotaPendenteLocal(aluno, result, null);
           }
           tdElement.textContent = getNotaTexto(aluno.notas, periodo);
-          persistirResultadosPeriodoPendentes();
           atualizarToastSalvarResultados();
           draftSaved = true;
           return;
@@ -1037,7 +973,6 @@ function toggleNotaTooltip(e, tdElement, aluno, periodo, disciplina) {
           aplicarNotaPendenteLocal(aluno, result, value.toFixed(1));
           tdElement.textContent = getNotaTexto(aluno.notas, periodo);
         }
-        persistirResultadosPeriodoPendentes();
         atualizarToastSalvarResultados();
         input.value = value.toFixed(1);
         draftSaved = true;
@@ -1123,7 +1058,7 @@ function atualizarToastSalvarResultados() {
     const listaFalhas = createEl('ul', { className: 'period-save-failures', role: 'alert' });
     for (const { alteracao, motivo, idArea } of resultadosPeriodoFalhas.values()) {
       listaFalhas.append(createEl('li', {}, [
-        `${alteracao.aluno.nome || alteracao.aluno.matricula} — ${alteracao.periodo} (idArea ${idArea ?? 'ausente'}): ${motivo}`
+        `${alteracao.aluno.nome || alteracao.aluno.matricula} — ${alteracao.disciplina.nome || `disciplina ${alteracao.disciplina.id}`} — ${alteracao.periodo} (idArea ${idArea ?? 'ausente'}): ${motivo}`
       ]));
     }
     toast.append(listaFalhas);
@@ -1144,7 +1079,7 @@ async function descartarResultadosPeriodoAlterados() {
     aplicarNotaPendenteLocal(alteracao.aluno, alteracao.resultado, alteracao.originalNota);
   }
 
-  await persistirResultadosPeriodoPendentes();
+  await removerRascunhosResultadosPeriodo();
   renderApp();
   atualizarToastSalvarResultados();
   showToast(`${alteracoes.length} alteração(ões) descartada(s).`, 'info');
@@ -1186,17 +1121,17 @@ async function salvarResultadosPeriodoAlterados(e) {
       idDisciplina: disciplina.id,
       idProfessor: dashboardData.idRecHumano,
       idPeriodo: resultado.idPeriodo,
-      idArea: resultado.idArea,
       aproveitamento: aproveitamento ?? null,
       tpExpRes: resultado.tpExpRes,
       area: resultado.area ?? false
     };
+    if (resultado.idArea != null && resultado.idArea !== '') item.idArea = resultado.idArea;
     if (resultado.idAproveitAval != null) item.idAproveitAval = resultado.idAproveitAval;
     if (resultado.idResultadoPeriodo != null) item.idResultadoPeriodo = resultado.idResultadoPeriodo;
     return item;
   });
 
-  const camposObrigatorios = ['idAluno', 'idTurma', 'idDisciplina', 'idProfessor', 'idPeriodo', 'idArea', 'tpExpRes'];
+  const camposObrigatorios = ['idAluno', 'idTurma', 'idDisciplina', 'idProfessor', 'idPeriodo', 'tpExpRes'];
   const itensComAlteracao = payload.map((item, index) => ({ item, alteracao: alteracoes[index] }));
   const camposAusentes = ({ item }) => camposObrigatorios.filter(campo => item[campo] == null || item[campo] === '');
   const resultadosInvalidos = itensComAlteracao.filter(registro => camposAusentes(registro).length);
@@ -1212,6 +1147,7 @@ async function salvarResultadosPeriodoAlterados(e) {
     }
     console.error('[Dashboard] Resultados ignorados por campos ausentes:', resultadosInvalidos.map(({ item, alteracao }) => ({
       aluno: alteracao.aluno.nome || alteracao.aluno.matricula,
+      disciplina: alteracao.disciplina.nome || alteracao.disciplina.id,
       matricula: alteracao.aluno.matricula,
       turma: item.idTurma,
       disciplina: item.idDisciplina,
@@ -1241,7 +1177,7 @@ async function salvarResultadosPeriodoAlterados(e) {
   let salvos = 0;
   let pendentesPorErro = resultadosInvalidos.length;
   const errosSalvar = [...resultadosPeriodoFalhas.values()].map(({ alteracao, motivo, idArea }) =>
-    `${alteracao.aluno.nome || alteracao.aluno.matricula} (idArea ${idArea ?? 'ausente'}): ${motivo}`
+    `${alteracao.aluno.nome || alteracao.aluno.matricula} — ${alteracao.disciplina.nome || `disciplina ${alteracao.disciplina.id}`} (idArea ${idArea ?? 'ausente'}): ${motivo}`
   );
   for (const registrosRota of payloadPorRota.values()) {
     try {
@@ -1275,14 +1211,15 @@ async function salvarResultadosPeriodoAlterados(e) {
         } catch (erroIndividual) {
           console.error(`[Dashboard] Erro ao salvar nota de ${alteracao.aluno.nome || alteracao.aluno.matricula}, período ${alteracao.periodo}:`, erroIndividual);
           resultadosPeriodoFalhas.set(alteracao.key, { alteracao, motivo: erroIndividual.message, idArea: item.idArea });
-          errosSalvar.push(`${alteracao.aluno.nome || alteracao.aluno.matricula} (idArea ${item.idArea}): ${erroIndividual.message}`);
+          errosSalvar.push(`${alteracao.aluno.nome || alteracao.aluno.matricula} — ${alteracao.disciplina.nome || `disciplina ${alteracao.disciplina.id}`} (idArea ${item.idArea}): ${erroIndividual.message}`);
           pendentesPorErro++;
         }
       }
     }
   }
 
-  await persistirResultadosPeriodoPendentes();
+  // Nunca persistir em storage uma nota cuja gravação não foi confirmada.
+  await removerRascunhosResultadosPeriodo();
   closeActiveNotaTooltip();
   renderApp();
   atualizarToastSalvarResultados();

@@ -330,7 +330,7 @@ async function registrarResultadoInstrumentoLista(payload) {
  *   idDisciplina: number,
  *   idProfessor: number,
  *   idPeriodo: number,
- *   idArea: number,
+ *   idArea?: number,
  *   aproveitamento: string, // ex: "6.0"
  *   tpExpRes: string,       // ex: "N"
  *   area: boolean           // ex: false
