@@ -2,6 +2,7 @@ let dashboardData = null;
 let ocultarInativosState = localStorage.getItem('escolaRs_ocultarInativos') === 'true';
 let periodoEdicaoAtivo = false;
 const resultadosPeriodoAlterados = new Map();
+const resultadosPeriodoFalhas = new Map();
 const STORAGE_RESULTADOS_PERIODO_PENDENTES = 'escolaRsResultadosPeriodoPendentes';
 let persistenciaResultadosPeriodo = Promise.resolve();
 
@@ -831,7 +832,10 @@ function toggleNotaTooltip(e, tdElement, aluno, periodo, disciplina) {
   const tipoPeriodo = periodo.toLowerCase().includes('sem') ? 'sem' : 'trim';
   const encontrarResultadoPeriodo = (isER) => (aluno.listaResultados || []).find(r => {
     const nome = (r.nomePeriodo || '').toLowerCase();
-    if (!nome.includes(periodoMatch?.[1] || '')) return false;
+    const numeroExato = periodoMatch?.[1]
+      ? new RegExp(`(^|\\D)${periodoMatch[1]}(?=\\D|$)`).test(nome)
+      : false;
+    if (!numeroExato) return false;
     if (isER) return ehResultadoER(nome);
     return nome.includes(tipoPeriodo) && !ehResultadoER(nome);
   });
@@ -984,7 +988,10 @@ function toggleNotaTooltip(e, tdElement, aluno, periodo, disciplina) {
       input.focus();
       input.select();
       let draftSaved = false;
-      input.addEventListener('input', () => { draftSaved = false; });
+      input.addEventListener('input', () => {
+        draftSaved = false;
+        resultadosPeriodoFalhas.delete(key);
+      });
       const saveDraft = () => {
         if (draftSaved) return;
         const alteracaoAnterior = resultadosPeriodoAlterados.get(key);
@@ -1108,10 +1115,19 @@ function atualizarToastSalvarResultados() {
     document.body.appendChild(toast);
   }
   toast.replaceChildren(
-    createEl('span', {}, [`${resultadosPeriodoAlterados.size} alteração(ões) não salvas`]),
+    createEl('span', {}, [`${resultadosPeriodoAlterados.size} alteração(ões) não salvas. Rascunho local; ainda não gravado no EscolaRS.`]),
     createEl('button', { type: 'button', className: 'period-discard-button', innerHTML: '<i data-lucide="undo-2"></i> Descartar alterações' }),
     createEl('button', { type: 'button', className: 'period-save-button', innerHTML: '<i data-lucide="save"></i> Salvar alterações' })
   );
+  if (resultadosPeriodoFalhas.size) {
+    const listaFalhas = createEl('ul', { className: 'period-save-failures', role: 'alert' });
+    for (const { alteracao, motivo, idArea } of resultadosPeriodoFalhas.values()) {
+      listaFalhas.append(createEl('li', {}, [
+        `${alteracao.aluno.nome || alteracao.aluno.matricula} — ${alteracao.periodo} (idArea ${idArea ?? 'ausente'}): ${motivo}`
+      ]));
+    }
+    toast.append(listaFalhas);
+  }
   toast.querySelector('.period-discard-button').addEventListener('click', descartarResultadosPeriodoAlterados);
   toast.querySelector('.period-save-button').addEventListener('click', salvarResultadosPeriodoAlterados);
   if (window.lucide) lucide.createIcons({ nodes: [toast] });
@@ -1124,6 +1140,7 @@ async function descartarResultadosPeriodoAlterados() {
   closeActiveNotaTooltip();
   for (const alteracao of alteracoes) {
     resultadosPeriodoAlterados.delete(alteracao.key);
+    resultadosPeriodoFalhas.delete(alteracao.key);
     aplicarNotaPendenteLocal(alteracao.aluno, alteracao.resultado, alteracao.originalNota);
   }
 
@@ -1161,6 +1178,7 @@ async function salvarResultadosPeriodoAlterados(e) {
   const button = e.currentTarget;
   const alteracoes = [...resultadosPeriodoAlterados.values()];
   if (!alteracoes.length) return;
+  resultadosPeriodoFalhas.clear();
   const payload = alteracoes.map(({ aluno, disciplina, resultado, aproveitamento }) => {
     const item = {
       idAluno: resultado.idAluno || aluno.matricula,
@@ -1185,6 +1203,13 @@ async function salvarResultadosPeriodoAlterados(e) {
   const resultadosValidos = itensComAlteracao.filter(registro => !camposAusentes(registro).length);
 
   if (resultadosInvalidos.length) {
+    for (const registro of resultadosInvalidos) {
+      resultadosPeriodoFalhas.set(registro.alteracao.key, {
+        alteracao: registro.alteracao,
+        motivo: `campos obrigatórios ausentes: ${camposAusentes(registro).join(', ')}`,
+        idArea: registro.item.idArea
+      });
+    }
     console.error('[Dashboard] Resultados ignorados por campos ausentes:', resultadosInvalidos.map(({ item, alteracao }) => ({
       aluno: alteracao.aluno.nome || alteracao.aluno.matricula,
       matricula: alteracao.aluno.matricula,
@@ -1198,6 +1223,7 @@ async function salvarResultadosPeriodoAlterados(e) {
   if (!resultadosValidos.length) {
     if (resultadosInvalidos.length) {
       showToast('Nenhum resultado foi enviado. Consulte o console para ver os campos ausentes.', 'error');
+      atualizarToastSalvarResultados();
     }
     return;
   }
@@ -1213,8 +1239,10 @@ async function salvarResultadosPeriodoAlterados(e) {
   }
 
   let salvos = 0;
-  let pendentesPorErro = 0;
-  const errosSalvar = [];
+  let pendentesPorErro = resultadosInvalidos.length;
+  const errosSalvar = [...resultadosPeriodoFalhas.values()].map(({ alteracao, motivo, idArea }) =>
+    `${alteracao.aluno.nome || alteracao.aluno.matricula} (idArea ${idArea ?? 'ausente'}): ${motivo}`
+  );
   for (const registrosRota of payloadPorRota.values()) {
     try {
       const resposta = await gravarResultadoPeriodoEmLista(registrosRota.map(({ item }) => item));
@@ -1225,6 +1253,7 @@ async function salvarResultadosPeriodoAlterados(e) {
       for (const { alteracao } of registrosRota) {
         alteracao.resultado.resultado = alteracao.aproveitamento;
         resultadosPeriodoAlterados.delete(alteracao.key);
+        resultadosPeriodoFalhas.delete(alteracao.key);
         aplicarNotaPendenteLocal(alteracao.aluno, alteracao.resultado, alteracao.aproveitamento);
         salvos++;
       }
@@ -1245,7 +1274,8 @@ async function salvarResultadosPeriodoAlterados(e) {
           salvos++;
         } catch (erroIndividual) {
           console.error(`[Dashboard] Erro ao salvar nota de ${alteracao.aluno.nome || alteracao.aluno.matricula}, período ${alteracao.periodo}:`, erroIndividual);
-          errosSalvar.push(`${alteracao.aluno.nome || alteracao.aluno.matricula}: ${erroIndividual.message}`);
+          resultadosPeriodoFalhas.set(alteracao.key, { alteracao, motivo: erroIndividual.message, idArea: item.idArea });
+          errosSalvar.push(`${alteracao.aluno.nome || alteracao.aluno.matricula} (idArea ${item.idArea}): ${erroIndividual.message}`);
           pendentesPorErro++;
         }
       }
