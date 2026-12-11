@@ -24,6 +24,7 @@ function buildFetchOptions(token, options, signal) {
     headers: {
       'Authorization': token,
       'Content-Type': 'application/json',
+      ...(options.headers || {}),
     },
     signal,
   };
@@ -359,5 +360,11 @@ async function gravarResultadoPeriodoEmLista(payload) {
     `/disciplina/${encodeURIComponent(primeiro.idDisciplina)}` +
     `/rh/${encodeURIComponent(primeiro.idProfessor)}` +
     `/periodo/${encodeURIComponent(primeiro.idPeriodo)}`;
-  return fetchEscolaRS(endpoint, { method: 'POST', body });
+  const agora = new Date();
+  const dataApp = `${agora.getFullYear()}-${String(agora.getMonth() + 1).padStart(2, '0')}-${String(agora.getDate()).padStart(2, '0')} ${String(agora.getHours()).padStart(2, '0')}:${String(agora.getMinutes()).padStart(2, '0')}:${String(agora.getSeconds()).padStart(2, '0')}`;
+  return fetchEscolaRS(endpoint, {
+    method: 'POST',
+    body,
+    headers: { 'date-app': dataApp }
+  });
 }

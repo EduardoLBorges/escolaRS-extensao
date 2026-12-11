@@ -1173,6 +1173,8 @@ async function salvarResultadosPeriodoAlterados(e) {
       tpExpRes: resultado.tpExpRes,
       area: resultado.area ?? false
     };
+    if (resultado.idAproveitAval != null) item.idAproveitAval = resultado.idAproveitAval;
+    if (resultado.idResultadoPeriodo != null) item.idResultadoPeriodo = resultado.idResultadoPeriodo;
     return item;
   });
 
@@ -1227,9 +1229,26 @@ async function salvarResultadosPeriodoAlterados(e) {
         salvos++;
       }
     } catch (error) {
-      console.error(`[Dashboard] Erro ao salvar resultados da rota ${registrosRota[0].item.idTurma}/${registrosRota[0].item.idDisciplina}/${registrosRota[0].item.idPeriodo}; alterações mantidas para nova tentativa:`, error);
-      errosSalvar.push(error.message);
-      pendentesPorErro += registrosRota.length;
+      // Se o servidor falhar ao processar a lista, isola os itens para apontar
+      // o aluno que causou o erro e ainda gravar os demais resultados.
+      for (const { item, alteracao } of registrosRota) {
+        try {
+          const respostaIndividual = await gravarResultadoPeriodoEmLista([item]);
+          const falhaIndividual = (Array.isArray(respostaIndividual) ? respostaIndividual : [respostaIndividual])
+            .find(resultado => resultado?.falhou === true || resultado?.falhou === 1 || String(resultado?.falhou).toLowerCase() === 'true');
+          if (falhaIndividual) {
+            throw new Error(falhaIndividual.mensagem || falhaIndividual.message || 'A API recusou o salvamento.');
+          }
+          alteracao.resultado.resultado = alteracao.aproveitamento;
+          resultadosPeriodoAlterados.delete(alteracao.key);
+          aplicarNotaPendenteLocal(alteracao.aluno, alteracao.resultado, alteracao.aproveitamento);
+          salvos++;
+        } catch (erroIndividual) {
+          console.error(`[Dashboard] Erro ao salvar nota de ${alteracao.aluno.nome || alteracao.aluno.matricula}, período ${alteracao.periodo}:`, erroIndividual);
+          errosSalvar.push(`${alteracao.aluno.nome || alteracao.aluno.matricula}: ${erroIndividual.message}`);
+          pendentesPorErro++;
+        }
+      }
     }
   }
 

@@ -216,7 +216,7 @@ Array de itens enviado em lotes de até 20. O fluxo monta cada item com `idInstr
 
 #### `/gravarResultadoPeriodoEmLista`
 
-Array de itens com `idAluno`, `idTurma`, `idDisciplina`, `idProfessor`, `idPeriodo`, `idArea`, `aproveitamento` (string ou `null`), `tpExpRes` e `area` (boolean). A chamada usa a rota `/gravarResultadoPeriodoEmLista/turma/{idTurma}/disciplina/{idDisciplina}/rh/{idProfessor}/periodo/{idPeriodo}`; todos os itens enviados em lote compartilham esses identificadores de rota.
+Array de itens com `idAluno`, `idTurma`, `idDisciplina`, `idProfessor`, `idPeriodo`, `idArea`, `aproveitamento` (string ou `null`), `tpExpRes` e `area` (boolean). A chamada usa a rota `/gravarResultadoPeriodoEmLista/turma/{idTurma}/disciplina/{idDisciplina}/rh/{idProfessor}/periodo/{idPeriodo}`; todos os itens enviados em lote compartilham esses identificadores de rota. `idAproveitAval` e `idResultadoPeriodo` também são incluídos por aluno quando existem no resultado, inclusive em períodos regulares.
 
 ### Respostas POST observadas
 
