@@ -1862,7 +1862,7 @@ window.initViewFilters = () => {
 
   trmSelect.innerHTML = '<option value="">Nenhuma turma selecionada...</option>';
   turmas.forEach(t => {
-    trmSelect.innerHTML += `<option value="${t}">${t}</option>`;
+    trmSelect.innerHTML += `<option value="${escapeHtml(t)}">${escapeHtml(t)}</option>`;
   });
 
   // Listeners
@@ -1908,7 +1908,7 @@ function applyFiltersToViews() {
 function renderHistoricalClassesForTurma() {
   const container = document.getElementById('classesList');
   container.innerHTML = '';
-  document.getElementById('selectedDayTitle').innerHTML = `Histórico Contínuo da Turma <span style="color:var(--primary)">${state.viewFilters.turma}</span>`;
+  document.getElementById('selectedDayTitle').innerHTML = `Histórico Contínuo da Turma <span style="color:var(--primary)">${escapeHtml(state.viewFilters.turma)}</span>`;
 
   let foundTurma = null;
   state.escolas.forEach(e => {
@@ -2290,7 +2290,7 @@ function showPlanoForm() {
 
     serieSelect.innerHTML = '<option value="">-- Selecione a série --</option>';
     seriesFiltradas.forEach(([idSerie, s]) => {
-      serieSelect.innerHTML += `<option value="${idSerie}">${formatSerieLabel(s)}</option>`;
+      serieSelect.innerHTML += `<option value="${escapeHtml(idSerie)}">${escapeHtml(formatSerieLabel(s))}</option>`;
     });
   });
 }

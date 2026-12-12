@@ -435,7 +435,7 @@ function displayError(errorMessage) {
   container.innerHTML = '';
   container.appendChild(createEl('div', {
     style: 'text-align: center; padding: 40px; color: #1b5e20; background-color: #c8e6c9; border-radius: 8px; margin: 20px;',
-    innerHTML: `<h3>Erro ao carregar dados</h3><p>${errorMessage}</p><p><strong>Dica:</strong> Certifique-se de que você está logado no portal EscolaRS em outra aba e tente recarregar esta página.</p>`
+    innerHTML: `<h3>Erro ao carregar dados</h3><p>${escapeHtml(errorMessage)}</p><p><strong>Dica:</strong> Certifique-se de que você está logado no portal EscolaRS em outra aba e tente recarregar esta página.</p>`
   }));
 }
 
@@ -497,7 +497,7 @@ function renderEscola(escola) {
   const turmaCards = escola.turmas.map(turma => renderTurma(turma, escola.nome));
 
   return createEl('div', { className: 'escola-card', dataset: { escolaNome: escola.nome } }, [
-    createEl('div', { className: 'escola-header', innerHTML: `<span>${escola.nome}</span><span style="font-size: 13px; opacity: 0.9;">${escola.turmas.length} turma(s)</span>` }),
+    createEl('div', { className: 'escola-header', innerHTML: `<span>${escapeHtml(escola.nome)}</span><span style="font-size: 13px; opacity: 0.9;">${escola.turmas.length} turma(s)</span>` }),
     ...turmaCards
   ]);
 }
@@ -559,8 +559,8 @@ function renderDisciplina(disc, turmaNome, turmaId) {
 
   if (disc.erro) {
     return createEl('div', { className: 'turma-card-content', dataset: { disciplinaNome: disciplina, turmaNome: turmaNome } }, [
-      createEl('div', { className: 'turma-header', innerHTML: `<div style="flex: 1;"><div>${turmaNome} - ${disciplina}</div><div class="turma-info">Erro ao carregar turma</div></div>` }),
-      createEl('div', { className: 'erro-turma', innerHTML: `<div style="padding: 20px; background-color: #ffebee; border-left: 4px solid #c62828; border-radius: 4px; margin: 15px 0;"><strong style="color: #c62828;">⚠️ Erro ao carregar turma</strong><p style="margin: 8px 0 0 0; font-size: 13px; color: #b71c1c;">${disc.erro}</p></div>` })
+      createEl('div', { className: 'turma-header', innerHTML: `<div style="flex: 1;"><div>${escapeHtml(turmaNome)} - ${escapeHtml(disciplina)}</div><div class="turma-info">Erro ao carregar turma</div></div>` }),
+      createEl('div', { className: 'erro-turma', innerHTML: `<div style="padding: 20px; background-color: #ffebee; border-left: 4px solid #c62828; border-radius: 4px; margin: 15px 0;"><strong style="color: #c62828;">⚠️ Erro ao carregar turma</strong><p style="margin: 8px 0 0 0; font-size: 13px; color: #b71c1c;">${escapeHtml(disc.erro)}</p></div>` })
     ]);
   }
 
@@ -657,7 +657,7 @@ function createStudentsTable(alunos, disciplina, disciplinaInfo) {
     let cells = [
       createEl('td', { style: 'text-align:center;' }, [isNaN(parseInt(aluno.nroNaTurma, 10)) ? '' : `${aluno.nroNaTurma}`]),
       createAvatarCell(aluno),
-      createEl('td', { innerHTML: `<strong>${getNomeComSituacao(aluno)}</strong>` }),
+      createEl('td', { innerHTML: `<strong>${escapeHtml(getNomeComSituacao(aluno))}</strong>` }),
     ];
 
     if (isInativo) {
@@ -1955,7 +1955,7 @@ function openChartsModal(disc, turmaNome) {
     const tabEl = createEl('button', {
       className: 'charts-tab' + (i === 0 ? ' charts-tab-active' : ''),
       dataset: { tabId: tab.id },
-      innerHTML: `<i data-lucide="${tab.icon}"></i> ${tab.label}`
+      innerHTML: `<i data-lucide="${escapeHtml(tab.icon)}"></i> ${escapeHtml(tab.label)}`
     });
     tabEl.addEventListener('click', () => {
       tabsContainer.querySelectorAll('.charts-tab').forEach(t => t.classList.remove('charts-tab-active'));
