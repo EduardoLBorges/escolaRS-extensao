@@ -1,20 +1,50 @@
 /**
  * Content Script da Extensão EscolaRS
  * Injetado em professor.escola.rs.gov.br e www.soe.rs.gov.br
- * Objetivo: Capturar tokens (access e refresh) e nrDoc invisivelmente para uso nas requisições em background.
+ * Objetivo: Capturar tokens (access e refresh) e nrDoc invisivelmente
+ * e enviá-los ao service worker, que decide o armazenamento
+ * (auth/authStorage.js): access token em storage.session e refresh
+ * token criptografado. O content script não grava tokens por conta
+ * própria — storage.session é restrito a contextos confiáveis e o
+ * IndexedDB desta página pertence à origem do portal, não à extensão.
  */
+
+// Capturas próximas no tempo são agrupadas numa mensagem só, para o
+// service worker registrar documento e tokens atomicamente (uma troca
+// de professor limpa a autenticação anterior antes de guardar a nova).
+let pendingCapture = {};
+let captureTimer = null;
+let lastSentCapture = '';
+
+function queueCapture(fields) {
+  pendingCapture = { ...pendingCapture, ...fields };
+  if (captureTimer) clearTimeout(captureTimer);
+  captureTimer = setTimeout(sendCapture, 300);
+}
+
+function sendCapture() {
+  captureTimer = null;
+  const capture = pendingCapture;
+  pendingCapture = {};
+  if (!Object.keys(capture).length) return;
+  const signature = JSON.stringify(capture);
+  if (signature === lastSentCapture) return;
+  lastSentCapture = signature;
+  try {
+    chrome.runtime.sendMessage({ action: 'captureAuthentication', ...capture }, () => {
+      // Sem service worker disponível, a próxima navegação recaptura.
+      void chrome.runtime.lastError;
+    });
+  } catch (e) {
+    // Contexto da extensão invalidado (ex.: extensão recarregada).
+  }
+}
 
 function saveNrDocIfFound(val) {
   if (!val) return;
   const clean = String(val).trim().replace(/\D/g, '');
   if (clean.length >= 7 && clean.length <= 14) {
-    chrome.storage.local.get('nrDoc', (res) => {
-      if (res.nrDoc !== clean) {
-        chrome.storage.local.set({ nrDoc: clean }, () => {
-          console.log('[EscolaRS Extensão] Documento do professor atualizado no armazenamento.');
-        });
-      }
-    });
+    queueCapture({ nrDoc: clean });
   }
 }
 
@@ -87,33 +117,28 @@ function captureOidcInfo() {
         if (val && val.includes('refresh_token')) {
           try {
             const parsed = JSON.parse(val);
-            if (parsed.refresh_token) {
-              chrome.storage.local.get('escolaRsRefreshToken', (res) => {
-                if (res.escolaRsRefreshToken !== parsed.refresh_token) {
-                  chrome.storage.local.set({ escolaRsRefreshToken: parsed.refresh_token }, () => {
-                    console.log('[EscolaRS Extensão] Refresh token atualizado no armazenamento.');
-                  });
-                }
-              });
-            }
+            const capture = {};
+            if (parsed.refresh_token) capture.refreshToken = parsed.refresh_token;
             if (parsed.access_token && parsed.token_type) {
-              const fullToken = `${parsed.token_type} ${parsed.access_token}`;
-              chrome.storage.local.get('escolaRsToken', (res) => {
-                if (res.escolaRsToken !== fullToken) {
-                  chrome.storage.local.set({ escolaRsToken: fullToken });
-                }
-              });
+              capture.accessToken = `${parsed.token_type} ${parsed.access_token}`;
               const docFromAccess = extractDocFromJwt(parsed.access_token);
-              if (docFromAccess) saveNrDocIfFound(docFromAccess);
+              if (docFromAccess) {
+                const cleanDoc = String(docFromAccess).replace(/\D/g, '');
+                if (cleanDoc.length >= 7 && cleanDoc.length <= 14) capture.nrDoc = cleanDoc;
+              }
               const clientId = extractClientIdFromJwt(parsed.access_token);
-              if (clientId) chrome.storage.local.set({ escolaRsClientId: clientId });
+              if (clientId) capture.clientId = clientId;
             }
             if (parsed.id_token) {
               const docFromId = extractDocFromJwt(parsed.id_token);
-              if (docFromId) saveNrDocIfFound(docFromId);
+              if (docFromId && !capture.nrDoc) {
+                const cleanDoc = String(docFromId).replace(/\D/g, '');
+                if (cleanDoc.length >= 7 && cleanDoc.length <= 14) capture.nrDoc = cleanDoc;
+              }
               const clientId = extractClientIdFromJwt(parsed.id_token);
-              if (clientId) chrome.storage.local.set({ escolaRsClientId: clientId });
+              if (clientId && !capture.clientId) capture.clientId = clientId;
             }
+            if (Object.keys(capture).length) queueCapture(capture);
             if (parsed.profile) {
               const profileDoc = parsed.profile.nrDoc || parsed.profile.cpf || parsed.profile.preferred_username || parsed.profile.sub;
               if (profileDoc) saveNrDocIfFound(profileDoc);

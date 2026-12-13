@@ -1,2 +1,3 @@
-tests/
+tests/*
+!tests/auth-v2.test.js
 amostra/
