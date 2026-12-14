@@ -103,7 +103,8 @@ flowchart TB
 | :--- | :--- | :--- |
 | **Manifest V3** | `manifest.json` | Metadados, permissões (`storage`, `webRequest`, `notifications`), endpoints autorizados e recursos acessíveis. |
 | **Service Worker** | `background.js`, `background/` | Inicializa os módulos de background; controladores conectam eventos do Chrome e mensagens, o serviço valida a sessão e o repositório persiste o cache do dashboard. |
-| **Content Script** | `content.js` | Executa no contexto do portal EscolaRS para ler silenciosamente tokens OIDC e o `nrDoc` do banco IndexedDB `ise_professor`. |
+| **Content Script** | `content.js` | Executa no contexto do portal EscolaRS para ler silenciosamente tokens OIDC e o `nrDoc` do banco IndexedDB `ise_professor` e enviá-los ao service worker via mensagem; não grava tokens por conta própria. |
+| **Auth Storage** | `auth/authStorage.js` | Decide o armazenamento da autenticação: access token em `chrome.storage.session`, refresh token criptografado com AES-GCM e chave não exportável no IndexedDB da extensão, migração do formato antigo e limpeza na troca de professor/logout. |
 | **Auth Manager** | `auth/authManager.js` | Singleton responsável por fornecer tokens válidos, verificar expiração de JWT e orquestrar renovação silenciosa ou interativa. |
 | **API Client** | `api/escolaRS.js` | Cliente HTTP centralizado para a API Procergs com controle de concorrência, retries e timeouts via `AbortController`. |
 | **Serviços** | `services/*.js` | Lógica de negócio do dashboard, exportação para Excel e gestão de avaliações, separada da interface. |
@@ -119,14 +120,18 @@ A extensão funciona de forma **completamente transparente** para o professor: n
 ### 3.1. Fontes de Captura de Credenciais
 
 1. **Interceptação de Headers (`chrome.webRequest`):**  
-   O service worker monitora requisições feitas pelo navegador para domínios `*.procergs.com.br` e `professor.escola.rs.gov.br`.  
-   - Ao detectar o header `Authorization: Bearer <JWT>`, extrai o token e atualiza o storage.
-   - Ao detectar chamadas à rota `listarEscolasDoProfessorEChamadas/<nrDoc>`, captura o número de documento (`nrDoc` / CPF) do professor.
+   O service worker monitora requisições para `*.procergs.com.br` e `professor.escola.rs.gov.br` (não monitora o host de autenticação `www.soe.rs.gov.br`).
+   - Ao detectar o header `Authorization: Bearer <JWT>`, extrai o token e o registra via `AuthStorage` (sessão, não disco).
+   - Ao detectar chamadas à rota `listarEscolasDoProfessorEChamadas/<nrDoc>`, captura o número de documento (`nrDoc` / CPF) do professor. Token e documento da mesma requisição são registrados juntos.
 
 2. **Inspeção de Storage do Portal (`content.js`):**  
    Quando o professor navega pelo portal, o content script varre:
    - `localStorage` e `sessionStorage`: Procura chaves do cliente OIDC (`refresh_token`, `access_token`, `id_token` e perfil do usuário).
    - `indexedDB` (`ise_professor` → object store `usuario`): Recupera o registro persistido do usuário autenticado para obter seu `nrDoc`.
+
+O content script não grava tokens diretamente: ele agrupa capturas próximas e as envia ao service worker pela ação `captureAuthentication`, aceita apenas do frame principal nas origens oficiais do portal/SOE. Isso é necessário porque `chrome.storage.session` é restrito a contextos confiáveis e o IndexedDB acessível ao content script pertence à origem do portal, não à da extensão.
+
+O login OIDC em si ocorre no portal/SOE (Authorization Code com PKCE, conforme HAR de 28/11/2026). A extensão não envia credenciais nem processa o callback OIDC; ela lê tokens disponíveis no storage do portal e captura o Bearer nas chamadas compatíveis. O refresh silencioso da extensão usa `grant_type=refresh_token`; se falhar, abre o portal para o usuário autenticar novamente.
 
 ### 3.2. Ciclo de Vida do Token (`AuthManager`)
 
@@ -169,6 +174,19 @@ sequenceDiagram
 - **Margem de Segurança:** Tokens JWT são considerados expirados 30 segundos antes do timestamp `exp` real, prevenindo requisições rejeitadas no trânsito.
 - **Singleton de Refresh:** Se múltiplas requisições assíncronas detectarem expiração simultaneamente, todas aguardam a mesma `_refreshPromise`, evitando rajadas de requisições à SOE.
 
+### 3.3. Armazenamento de Autenticação (pacote v2)
+
+| Dado | Onde fica | Observações |
+| :--- | :--- | :--- |
+| Access token | `chrome.storage.session` | Some ao fechar o navegador. Sem `storage.session` (Chrome antigo), fica só em memória no contexto atual; nunca é gravado em `chrome.storage.local`. |
+| Refresh token | `chrome.storage.local`, criptografado | AES-GCM via WebCrypto, chave de 256 bits **não exportável** guardada no IndexedDB da origem da extensão (`escolaRS-auth-v2`). Nunca é gravado em texto puro: se a criptografia falhar, o refresh é descartado e o fluxo degrada para novo login no portal. |
+| `client_id` e `nrDoc` | `chrome.storage.local` | Identificadores não secretos. |
+
+- **Migração:** instalações antigas são migradas na subida do service worker e na primeira leitura: o access token sai de `storage.local` para a sessão e o refresh token em texto puro é criptografado e apagado.
+- **Expiração do refresh guardado:** no máximo **30 dias** desde que foi guardado (`REFRESH_TOKEN_MAX_AGE_MS` em `auth/authStorage.js`); cada rotação bem-sucedida renova o carimbo. Vencido o prazo, a autenticação persistida é removida e o próximo uso pede login no portal.
+- **Troca de professor e logout:** quando o `nrDoc` muda, access token, refresh token, `client_id` e cache do dashboard do professor anterior são limpos antes de guardar os dados novos. Se o documento for removido (logout detectável), a limpeza inclui o próprio `nrDoc`.
+- **Limitação honesta da criptografia:** ela protege contra a leitura direta dos arquivos do perfil do Chrome (cópia da pasta, backup, outro programa lendo o disco). Ela **não** protege contra código malicioso executando dentro da própria extensão ou contra alguém usando o navegador já aberto e autenticado — nesses casos, a chave pode ser usada para descriptografar, ainda que não possa ser exportada.
+
 ---
 
 ## 4. Integração com a API do EscolaRS
@@ -189,7 +207,7 @@ Todos os caminhos são relativos à base acima.
 | `GET` | `/v2/calcularAproveitamentos/professor/{idRecHumano}/turma/{turmaId}/disciplina/{discId}/periodo/{periodoId}/area/false` | Professor, turma, disciplina e período | Calcula aproveitamentos. O cliente consome `calculosAproveitamentos`, incluindo soma, média e IDs de aluno. |
 | `POST` | `/chamada` | Objeto JSON | Cria ou atualiza frequência e conteúdo da aula. |
 | `POST` | `/registrarResultadoInstrumentoLista` | Array JSON | Grava resultados de instrumentos, em lotes de até 20 itens. |
-| `POST` | `/gravarResultadoPeriodoEmLista` | Array JSON | Grava resultados de período. |
+| `POST` | `/gravarResultadoPeriodoEmLista/turma/{idTurma}/disciplina/{idDisciplina}/rh/{idProfessor}/periodo/{idPeriodo}` | Array JSON | Grava resultados de período. |
 
 ### Estruturas GET observadas
 
@@ -210,11 +228,11 @@ Objeto com `idTurma`, `idDisciplina`, `idRecHumano`, `idCalenEstab`, `idCurso`, 
 
 #### `/registrarResultadoInstrumentoLista`
 
-Array de itens enviado em lotes de até 20. O fluxo de planilha monta cada item com `idInstrumento`, `idAluno`, `dsAproveitamento` (número) e `dataRealizacao` (data). A captura de requisição contém também `idResultadoInstrumento`, identificador de um resultado existente. O endpoint de consulta `/listarResultadosInstrumento` retorna 404; o fluxo atual não consulta resultados anteriores antes do envio.
+Array de itens enviado em lotes de até 20. O fluxo monta cada item com `idInstrumento`, `idAluno`, `dsAproveitamento` (número ou `null`) e `dataRealizacao` (data); ao atualizar resultado existente, inclui `idResultadoInstrumento`. A grade consulta `/listarAproveitamentosInstrumento/{idInstrumento}` para obter os identificadores e a data dos resultados existentes. `/listarResultadosInstrumento` retorna 404.
 
 #### `/gravarResultadoPeriodoEmLista`
 
-Array de itens com `idAluno`, `idTurma`, `idDisciplina`, `idProfessor`, `idPeriodo`, `idArea`, `aproveitamento` (string ou `null`), `tpExpRes` e `area` (boolean). Para períodos de recuperação (ER), o dashboard também exige `idAproveitAval` e `idResultadoPeriodo`; quando disponíveis, esses campos são enviados para os demais períodos.
+Array de itens com `idAluno`, `idTurma`, `idDisciplina`, `idProfessor`, `idPeriodo`, `aproveitamento` (string ou `null`), `tpExpRes` e `area` (boolean). `idArea` é opcional e só deve ser enviado quando vier preenchido no resultado do aluno. A chamada usa a rota `/gravarResultadoPeriodoEmLista/turma/{idTurma}/disciplina/{idDisciplina}/rh/{idProfessor}/periodo/{idPeriodo}`; todos os itens enviados em lote compartilham esses identificadores de rota. `idAproveitAval` e `idResultadoPeriodo` também são incluídos por aluno quando existem no resultado, inclusive em períodos regulares.
 
 ### Respostas POST observadas
 
@@ -228,7 +246,7 @@ As amostras disponíveis representam respostas de sucesso. A integração deve v
 
 O Service Worker pode renovar a sessão em `POST https://www.soe.rs.gov.br/soeauth/connect/token`. O corpo usa `application/x-www-form-urlencoded` com `grant_type=refresh_token`, `refresh_token` e `client_id`. A resposta esperada contém `access_token` e `token_type`, podendo incluir um novo `refresh_token`.
 
-`fetchEscolaRS` usa `GET` por padrão, serializa corpos JSON, aplica timeout de 30 segundos e realiza até duas tentativas. Em `401` ou `403`, delega a renovação ao `AuthManager` e repete a chamada com o token atualizado. Timeout e respostas HTTP não exitosas geram erro; o corpo de erro é incluído na mensagem.
+`fetchEscolaRS` só aceita rotas relativas de uma allowlist (`ALLOWED_ENDPOINT_PATTERNS` em `api/escolaRS.js`): URL absoluta, traversal (`../`), query/fragmento e rotas desconhecidas são rejeitados antes de obter o token. `fetchEscolaRS` usa `GET` por padrão, serializa corpos JSON, aplica timeout de 30 segundos e realiza até duas tentativas. Em `401` ou `403`, delega a renovação ao `AuthManager` e repete a chamada com o token atualizado. Timeout e respostas HTTP não exitosas geram erro; o corpo de erro é incluído na mensagem.
 
 ---
 
@@ -307,7 +325,7 @@ A extensão disponibiliza quatro grandes módulos integrados em uma navegação 
 ### 7.1. Dashboard de Notas (`ui/dashboard/`)
 - **Organização Hierárquica:** Agrupamento por Escola $\rightarrow$ Turma $\rightarrow$ Disciplina.
 - **Estatísticas em Tempo Real:** Total de alunos ativos, turmas, média geral, percentual de aprovados e gráficos comparativos gerados com Chart.js.
-- **Edição Direta de Resultados de Período:** Modo "Editar" onde o professor clica diretamente sobre a nota no período, altera o valor pelo tooltip e grava todas as mudanças pendentes em lote via `gravarResultadoPeriodoEmLista`.
+- **Edição Direta de Resultados de Período:** Modo "Editar" onde o professor clica diretamente sobre a nota no período, altera o valor pelo tooltip e grava todas as mudanças pendentes em lote via `gravarResultadoPeriodoEmLista`. Alterações ainda não sincronizadas ficam salvas como rascunho local mínimo (identificadores e valores, sem nome/foto) em `chrome.storage.local`, são restauradas ao recarregar a página com marca visual de pendência e o aviso de alterações não salvas, e só saem do rascunho quando a API confirma a gravação; itens com erro continuam pendentes. O rascunho é descartado ao voltar ao valor original, na troca de professor/logout e quando não corresponde mais aos dados atuais (órfão ou conflito com valor oficial alterado por fora).
 - **Pré-visualização Oficial:** Consulta à API de cálculo de aproveitamentos da Procergs para conferir a consolidação antes do envio oficial.
 - **Exportação XLSX:** Gera arquivo Excel completo contendo uma aba por turma com formatação condicional brasileira.
 - **Backup e Restauração:** Exporta e importa arquivos `.json` com configurações de grade, horários e preferências locais.
@@ -367,6 +385,7 @@ escolaRS-extensao/
 │   └── escolaRS.js            # Cliente HTTP centralizado para a API PROCERGS
 │
 ├── auth/
+│   ├── authStorage.js         # Armazenamento de autenticação (sessão + refresh criptografado)
 │   └── authManager.js         # Gerenciador central de tokens, expiração JWT e refresh
 │
 ├── services/
@@ -441,6 +460,7 @@ escolaRS-extensao/
 
 ## 10. Considerações de Privacidade e Segurança de Dados
 
-- **Processamento 100% Local:** A extensão **não possui servidor externo próprio nem telemetria**. Todas as credenciais, dados de alunos, fotos e notas permanecem estritamente no armazenamento local do navegador (`chrome.storage.local`) e trafegam exclusivamente entre o navegador do usuário e os servidores oficiais do Governo do Estado do RS (`*.procergs.com.br` e `*.rs.gov.br`).
+- **Processamento 100% Local:** A extensão **não possui servidor externo próprio nem telemetria**. Credenciais, dados de alunos, fotos e notas permanecem no navegador do usuário — access token só na sessão, refresh token criptografado em repouso (ver seção 3.3) — e trafegam exclusivamente entre o navegador e os servidores oficiais do Governo do Estado do RS (`*.procergs.com.br` e `*.rs.gov.br`).
 - **Anonimização em Demonstrações:** Qualquer documentação ou imagem pública do projeto utiliza dados fictícios ou anonimizados em conformidade com as diretrizes da LGPD (Lei Geral de Proteção de Dados).
 - **Sem Interceptação de Senhas:** A extensão não armazena nem manipula senhas; utiliza estritamente os tokens de sessão já emitidos pelo servidor de identidade do Estado (SOE).
+- **Minimização de exposição:** a extensão não declara `web_accessible_resources`, portanto nenhum site pode carregar suas páginas ou scripts; mensagens internas ao service worker (renovação de token, foto de aluno e dados do dashboard) só são aceitas de páginas da própria extensão, e a captura de autenticação só é aceita do content script no frame principal das origens oficiais do portal/SOE. O cache do dashboard expira em 12 horas e é limpo quando o documento do professor muda, evitando reter dados de alunos entre usuários no mesmo navegador.

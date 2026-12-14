@@ -267,7 +267,7 @@ async function loadData() {
     setLoading(false);
     document.getElementById('filterContainer').classList.remove('hidden');
   } catch (err) {
-    AppErrors.report(err, 'Erro ao carregar dados de chamadas');
+    console.error(err);
     showToast('Erro ao carregar dados: ' + err.message, 'error');
     setLoading(false);
   }
@@ -1260,7 +1260,7 @@ window.submitAttendance = async (formIndex, idTurma, idDisciplina, qtPeriodos, d
     btn.disabled = false; // Permite re-enviar (atualizar) imediatamente sem refresh
     return; // Evita cair no caso de erro que restaura o texto antigo
   } catch (err) {
-    AppErrors.report(err, 'Erro ao gravar chamada');
+    console.error(err);
     showToast('Erro ao gravar: ' + err.message, 'error');
   }
 
@@ -1862,7 +1862,7 @@ window.initViewFilters = () => {
 
   trmSelect.innerHTML = '<option value="">Nenhuma turma selecionada...</option>';
   turmas.forEach(t => {
-    trmSelect.innerHTML += `<option value="${t}">${t}</option>`;
+    trmSelect.innerHTML += `<option value="${escapeHtml(t)}">${escapeHtml(t)}</option>`;
   });
 
   // Listeners
@@ -1908,7 +1908,7 @@ function applyFiltersToViews() {
 function renderHistoricalClassesForTurma() {
   const container = document.getElementById('classesList');
   container.innerHTML = '';
-  document.getElementById('selectedDayTitle').innerHTML = `Histórico Contínuo da Turma <span style="color:var(--primary)">${state.viewFilters.turma}</span>`;
+  document.getElementById('selectedDayTitle').innerHTML = `Histórico Contínuo da Turma <span style="color:var(--primary)">${escapeHtml(state.viewFilters.turma)}</span>`;
 
   let foundTurma = null;
   state.escolas.forEach(e => {
@@ -2290,7 +2290,7 @@ function showPlanoForm() {
 
     serieSelect.innerHTML = '<option value="">-- Selecione a série --</option>';
     seriesFiltradas.forEach(([idSerie, s]) => {
-      serieSelect.innerHTML += `<option value="${idSerie}">${formatSerieLabel(s)}</option>`;
+      serieSelect.innerHTML += `<option value="${escapeHtml(idSerie)}">${escapeHtml(formatSerieLabel(s))}</option>`;
     });
   });
 }

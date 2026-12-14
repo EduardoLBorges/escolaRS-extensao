@@ -1,4 +1,19 @@
 /**
+ * Escapa texto para interpolação segura em HTML/atributos.
+ * Use sempre que um valor externo (API, erro, nome) entrar em innerHTML.
+ * @param {*} value - Valor a escapar.
+ * @returns {string}
+ */
+function escapeHtml(value) {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+/**
  * Cria um elemento HTML com atributos e filhos.
  * @param {string} tag - A tag do elemento (ex: 'div').
  * @param {object} [attributes={}] - Objeto de atributos (ex: { className, id, dataset }).

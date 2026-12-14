@@ -1,79 +1,37 @@
 (() => {
-  const NR_DOC_CAPTURE_TIMEOUT = 15000;
-
-  async function waitForNrDoc(timeout = NR_DOC_CAPTURE_TIMEOUT) {
+  async function waitForDocumentNumber(timeoutMs = 3000) {
     const current = await chrome.storage.local.get('nrDoc');
     if (current.nrDoc) return current.nrDoc;
 
-    return new Promise((resolve, reject) => {
-      let settled = false;
-      const finish = (error, nrDoc = null) => {
-        if (settled) return;
-        settled = true;
+    return new Promise((resolve) => {
+      let timeoutId;
+      const finish = (nrDoc) => {
+        chrome.storage.onChanged.removeListener(listener);
         clearTimeout(timeoutId);
-        chrome.storage.onChanged.removeListener(storageListener);
-        error ? reject(error) : resolve(nrDoc);
+        resolve(nrDoc || null);
       };
-
-      const storageListener = (changes, namespace) => {
-        if (namespace === 'local' && changes.nrDoc?.newValue) {
-          finish(null, changes.nrDoc.newValue);
-        }
+      const listener = (changes, namespace) => {
+        if (namespace === 'local' && changes.nrDoc?.newValue) finish(changes.nrDoc.newValue);
       };
-      const timeoutId = setTimeout(() => {
-        finish(new Error('Não foi possível capturar o documento do professor. Abra o portal EscolaRS e aguarde o carregamento.'));
-      }, timeout);
-
-      chrome.storage.onChanged.addListener(storageListener);
-      // Fecha a janela entre a leitura inicial e o registro do listener.
+      chrome.storage.onChanged.addListener(listener);
+      timeoutId = setTimeout(() => finish(null), timeoutMs);
       chrome.storage.local.get('nrDoc').then(({ nrDoc }) => {
-        if (nrDoc) finish(null, nrDoc);
-      }).catch((error) => finish(error));
+        if (nrDoc) finish(nrDoc);
+      });
     });
   }
 
   async function ensureAuthenticated() {
-    let { nrDoc } = await chrome.storage.local.get('nrDoc');
-    let token = null;
-
-    try {
-      token = await AuthManager.getValidToken();
-    } catch (error) {
-      console.info('[Background] Token indisponível:', error.message);
+    // getValidToken já tenta refresh/popup. Repetir a operação aqui podia abrir
+    // um segundo popup depois de uma falha e gerar refresh duplicado.
+    const token = await AuthManager.getValidToken();
+    const nrDoc = await waitForDocumentNumber();
+    if (!nrDoc) {
+      throw new Error('Documento do professor não encontrado. Abra o portal EscolaRS e aguarde o carregamento.');
     }
-
-    if (!token) {
-      token = await trySilentTokenRefresh(token);
-      ({ nrDoc } = await chrome.storage.local.get('nrDoc'));
-    }
-
-    // A primeira captura pode salvar o token antes do nrDoc. Aguarda a gravação
-    // assíncrona do content script/webRequest antes de desistir da autenticação.
-    if (token && !nrDoc) {
-      try {
-        nrDoc = await waitForNrDoc();
-      } catch (error) {
-        AppErrors.report(error, '[Background] Captura inicial do nrDoc');
-        token = await trySilentTokenRefresh(token);
-        ({ nrDoc } = await chrome.storage.local.get('nrDoc'));
-        if (token && !nrDoc) nrDoc = await waitForNrDoc();
-      }
-    }
-
-    if (token && nrDoc) {
-      try {
-        await listarEscolasProfessor(nrDoc);
-        return { token, nrDoc };
-      } catch (error) {
-        AppErrors.report(error, 'Validação da sessão falhou');
-        token = await trySilentTokenRefresh(token);
-        ({ nrDoc } = await chrome.storage.local.get('nrDoc'));
-        if (token && !nrDoc) nrDoc = await waitForNrDoc();
-      }
-    }
-
-    if (token && nrDoc) return { token, nrDoc };
-    throw new Error('Autenticação não concluída. Por favor, tente novamente.');
+    // Não faz uma chamada grande de escolas apenas para validar a sessão;
+    // o primeiro GET real do dashboard trata 401/403 pelo fluxo normal de refresh.
+    return { token, nrDoc };
   }
 
   self.AuthenticationService = Object.freeze({

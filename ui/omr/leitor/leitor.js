@@ -16,6 +16,9 @@ const state = {
   formas: [],           // [{ id, label, answers: { 1: 'A', 2: 'B', ... } }]
   fotos: [],            // [{ file, imageData, width, height }]
   resultados: [],       // [{ fotoIdx, alunoMatricula, alunoNome, formaId, answers, nota, confirmed }]
+  uploadGeneration: 0,
+  processing: false,
+  launching: false,
   reviewIdx: 0,
   reviewViewMode: 'full', // 'full' (foto completa) ou 'dewarped' (bloco OMR apenas)
   config: { numQuestoes: 10, alternativas: 'ABCDE', pontosPorQuestao: 1 },
@@ -32,7 +35,7 @@ function showToast(msg, type = 'info') {
   const c = document.getElementById('toastContainer');
   const t = document.createElement('div');
   t.className = `toast ${type}`;
-  t.innerHTML = `<span>${msg}</span>`;
+  t.innerHTML = `<span>${escapeHtml(msg)}</span>`;
   c.appendChild(t);
   setTimeout(() => t.remove(), 4500);
 }
@@ -49,6 +52,77 @@ function goToStep(n) {
     }
   });
   if (window.lucide) window.lucide.createIcons();
+}
+
+function startNewEvaluation() {
+  if (state.processing || state.launching) {
+    showToast('Aguarde a operação atual terminar antes de iniciar outra avaliação.', 'warning');
+    return;
+  }
+
+  const dirty = state.fotos.length > 0 || state.resultados.length > 0 || state.instrumento ||
+    state.formas.some(forma => Object.keys(forma.answers || {}).length > 0) ||
+    ['ltrEscola', 'ltrTurma', 'ltrDisciplina', 'ltrPeriodo', 'ltrInstrumento'].some(id =>
+      Boolean(document.getElementById(id)?.value)
+    ) || document.getElementById('ltrQuestoes')?.value !== '10' ||
+    document.getElementById('ltrAlt')?.value !== 'ABCDE' ||
+    document.getElementById('ltrPontos')?.value !== '1' ||
+    document.getElementById('ltrColunas')?.value !== '2';
+
+  if (dirty && !window.confirm('Iniciar uma nova avaliação? As fotos, respostas e parâmetros atuais serão limpos. Os gabaritos salvos serão mantidos.')) return;
+
+  state.uploadGeneration++;
+  state.fotos.forEach(foto => {
+    if (foto.previewUrl) URL.revokeObjectURL(foto.previewUrl);
+  });
+  state.formas = [{ id: Date.now(), label: 'A', answers: {} }];
+  state.fotos = [];
+  state.resultados = [];
+  state.reviewIdx = 0;
+  state.reviewViewMode = 'full';
+  state.config = { numQuestoes: 10, alternativas: 'ABCDE', pontosPorQuestao: 1, colunas: 2 };
+  state.turmaAlunos = [];
+  state.turmaId = null;
+  state.discId = null;
+  state.instrumento = null;
+  state.instrumentoObj = null;
+
+  document.getElementById('ltrEscola').value = '';
+  document.getElementById('ltrTurma').innerHTML = '<option value="">— Selecione —</option>';
+  document.getElementById('ltrTurma').disabled = true;
+  document.getElementById('ltrDisciplina').innerHTML = '<option value="">— Selecione —</option>';
+  document.getElementById('ltrDisciplina').disabled = true;
+  document.getElementById('ltrPeriodo').innerHTML = '<option value="">— Selecione a disciplina primeiro —</option>';
+  document.getElementById('ltrPeriodo').disabled = true;
+  document.getElementById('ltrInstrumento').innerHTML = '<option value="">— Aguardando período —</option>';
+  document.getElementById('ltrInstrumento').disabled = true;
+  document.getElementById('ltrQuestoes').value = '10';
+  document.getElementById('ltrAlt').value = 'ABCDE';
+  document.getElementById('ltrPontos').value = '1';
+  document.getElementById('ltrColunas').value = '2';
+  document.getElementById('selGabaritosSalvos').value = '';
+  document.getElementById('formasContainer').innerHTML = '';
+  document.getElementById('thumbsGrid').innerHTML = '';
+  document.getElementById('fileInput').value = '';
+  document.getElementById('photoCount').textContent = '0';
+  document.getElementById('step2Actions').classList.remove('hidden');
+  document.getElementById('btnRemoverFotos').hidden = true;
+  document.getElementById('btnRemoverFotos').disabled = false;
+  const processButton = document.getElementById('btnProcessar');
+  processButton.disabled = true;
+  processButton.innerHTML = '<i data-lucide="cpu"></i> Processar <span id="photoCount">0</span> foto(s)';
+  document.getElementById('resultsTable').innerHTML = '';
+  document.getElementById('launchProgress').classList.add('hidden');
+  document.getElementById('launchBar').style.width = '0%';
+  document.getElementById('launchStatus').textContent = 'Enviando...';
+  const launchButton = document.getElementById('btnLancar');
+  launchButton.disabled = false;
+  launchButton.innerHTML = '<i data-lucide="upload"></i> Lançar Notas no EscolaRS';
+
+  renderFormas();
+  goToStep(1);
+  if (window.lucide) window.lucide.createIcons();
+  showToast('Nova avaliação pronta. Configure a turma, o instrumento e o gabarito.', 'success');
 }
 
 // ─── PASSO 1: Gabarito ────────────────────────────────────────────────────────
@@ -69,7 +143,7 @@ function initStep1() {
   // Botão e Select de Gabaritos Salvos
   const btnSalvar = document.getElementById('btnSalvarGabarito');
   if (btnSalvar) {
-    btnSalvar.addEventListener('click', () => salvarGabaritoAtual(false));
+    btnSalvar.addEventListener('click', () => salvarGabaritoAtual());
   }
 
   const selSalvos = document.getElementById('selGabaritosSalvos');
@@ -78,6 +152,8 @@ function initStep1() {
       if (selSalvos.value) carregarGabarito(selSalvos.value);
     });
   }
+
+  document.getElementById('btnNovaAvaliacao')?.addEventListener('click', startNewEvaluation);
 
   document.getElementById('btnAdicionarForma').addEventListener('click', () => {
     collectFormaAnswers();
@@ -107,9 +183,6 @@ function initStep1() {
     if (!state.instrumento) {
       showToast('Selecione o instrumento de avaliação antes de continuar.', 'warning'); return;
     }
-
-    // Auto-salva silenciosamente o gabarito para este instrumento
-    await salvarGabaritoAtual(true);
 
     goToStep(2);
   });
@@ -143,11 +216,11 @@ async function loadGabaritosSalvosList(autoSelectId = null) {
   }
 }
 
-async function salvarGabaritoAtual(silent = false) {
+async function salvarGabaritoAtual() {
   collectFormaAnswers();
 
   if (!state.formas.length) {
-    if (!silent) showToast('Nenhuma forma de gabarito para salvar.', 'warning');
+    showToast('Nenhuma forma de gabarito para salvar.', 'warning');
     return null;
   }
 
@@ -164,12 +237,9 @@ async function salvarGabaritoAtual(silent = false) {
   }
   defaultNome += ` (${nq}Q - ${state.formas.length} forma${state.formas.length > 1 ? 's' : ''})`;
 
-  let nome = defaultNome;
-  if (!silent) {
-    const input = prompt('Digite um nome para este gabarito:', defaultNome);
-    if (input === null) return null; // Usuário cancelou
-    if (input.trim()) nome = input.trim();
-  }
+  const input = prompt('Digite um nome para este gabarito:', defaultNome);
+  if (input === null) return null; // Usuário cancelou
+  const nome = input.trim() || defaultNome;
 
   const newGab = {
     id: 'gab_' + (state.instrumento ? `instr_${state.instrumento}` : `manual_${Date.now()}`),
@@ -190,7 +260,10 @@ async function salvarGabaritoAtual(silent = false) {
     // Para salvas manuais (sem instrumento), só remove o mesmo ID exato.
     // Para salvas com instrumento, remove qualquer gabarito anterior daquele instrumento.
     if (state.instrumento) {
-      gabaritos = gabaritos.filter(g => g.id !== newGab.id && g.instrumentoId !== state.instrumento);
+      const instrumentoId = String(state.instrumento);
+      gabaritos = gabaritos.filter(g =>
+        String(g.id) !== newGab.id && String(g.instrumentoId) !== instrumentoId
+      );
     } else {
       gabaritos = gabaritos.filter(g => g.id !== newGab.id);
     }
@@ -200,9 +273,7 @@ async function salvarGabaritoAtual(silent = false) {
     await loadGabaritosSalvosList(newGab.id);
   }
 
-  if (!silent) {
-    showToast(`Gabarito "${nome}" salvo com sucesso!`, 'success');
-  }
+  showToast(`Gabarito "${nome}" salvo com sucesso!`, 'success');
 
   return newGab;
 }
@@ -426,7 +497,7 @@ async function loadInstrumentos(turmaId, discId) {
         if (selectedOpt?.dataset?.instrumento) {
           try {
             state.instrumentoObj = JSON.parse(selectedOpt.dataset.instrumento);
-          } catch (e) { AppErrors.report(e, 'Falha ao ler configuração do instrumento'); }
+          } catch (e) { console.error(e); }
         }
       }
       if (state.instrumento) {
@@ -457,11 +528,11 @@ async function loadInstrumentos(turmaId, discId) {
           newInstrSel.appendChild(opt);
         });
         newInstrSel.disabled = false;
-      } catch (e) { AppErrors.report(e, 'Falha ao atualizar instrumentos'); }
+      } catch (e) { console.error(e); }
     });
 
   } catch (err) {
-    periodSel.innerHTML = `<option value="">Erro: ${err.message}</option>`;
+    periodSel.innerHTML = `<option value="">Erro: ${escapeHtml(err.message)}</option>`;
     showToast(`Erro ao carregar instrumentos: ${err.message}`, 'error');
   } finally {
     indicator?.classList.add('hidden');
@@ -543,7 +614,8 @@ function initStep2() {
   const fileInput = document.getElementById('fileInput');
   const thumbs = document.getElementById('thumbsGrid');
   const actions = document.getElementById('step2Actions');
-  const count = document.getElementById('photoCount');
+  const removeButton = document.getElementById('btnRemoverFotos');
+  const processButton = document.getElementById('btnProcessar');
 
   dropZone.addEventListener('click', () => fileInput.click());
   dropZone.addEventListener('dragover', e => { e.preventDefault(); dropZone.classList.add('drag-over'); });
@@ -552,9 +624,41 @@ function initStep2() {
     e.preventDefault(); dropZone.classList.remove('drag-over');
     handleFiles([...e.dataTransfer.files]);
   });
-  fileInput.addEventListener('change', () => handleFiles([...fileInput.files]));
+  fileInput.addEventListener('change', () => {
+    const files = [...fileInput.files];
+    fileInput.value = '';
+    handleFiles(files);
+  });
+
+  removeButton.addEventListener('click', () => {
+    if (state.processing || !state.fotos.length) return;
+    if (!window.confirm(`Remover as ${state.fotos.length} foto(s) desta avaliação?`)) return;
+    clearPhotos();
+    showToast('Fotos removidas. Você pode selecionar outras imagens.', 'info');
+  });
+
+  function clearPhotos() {
+    state.uploadGeneration++;
+    state.fotos.forEach(foto => {
+      if (foto.previewUrl) URL.revokeObjectURL(foto.previewUrl);
+    });
+    state.fotos = [];
+    state.resultados = [];
+    state.reviewIdx = 0;
+    fileInput.value = '';
+    document.getElementById('resultsTable').innerHTML = '';
+    document.getElementById('launchProgress').classList.add('hidden');
+    document.getElementById('launchBar').style.width = '0%';
+    document.getElementById('launchStatus').textContent = 'Enviando...';
+    const launchButton = document.getElementById('btnLancar');
+    launchButton.disabled = false;
+    launchButton.innerHTML = '<i data-lucide="upload"></i> Lançar Notas no EscolaRS';
+    renderThumbs();
+    if (window.lucide) window.lucide.createIcons();
+  }
 
   async function handleFiles(files) {
+    const generation = state.uploadGeneration;
     const expandedFiles = [];
 
     for (const file of files) {
@@ -592,7 +696,7 @@ function initStep2() {
             showToast(`Nenhuma imagem suportada encontrada dentro de ${file.name}.`, 'warning');
           }
         } catch (err) {
-          AppErrors.report(err, '[OMR ZIP] Falha ao abrir arquivo');
+          console.error('[OMR ZIP]', err);
           showToast(`Erro ao abrir o arquivo ZIP ${file.name}: ${err.message}`, 'error');
         }
       } else if (file.type.startsWith('image/') || /\.(jpe?g|png|webp|bmp|heic)$/i.test(file.name)) {
@@ -606,16 +710,19 @@ function initStep2() {
     }
 
     expandedFiles.forEach(file => {
+      if (generation !== state.uploadGeneration) return;
       const reader = new FileReader();
       reader.onload = ev => {
         const img = new Image();
         img.onload = () => {
+          if (generation !== state.uploadGeneration) return;
           const c = document.createElement('canvas');
           c.width = img.width; c.height = img.height;
           const ctx = c.getContext('2d');
           ctx.drawImage(img, 0, 0);
           const id = ctx.getImageData(0, 0, img.width, img.height);
-          state.fotos.push({ file, imageData: id.data, width: img.width, height: img.height });
+          state.resultados = [];
+          state.fotos.push({ file, imageData: id.data, width: img.width, height: img.height, previewUrl: null });
           renderThumbs();
         };
         img.src = ev.target.result;
@@ -630,23 +737,31 @@ function initStep2() {
       const div = document.createElement('div');
       div.className = 'thumb-item';
       const imgEl = document.createElement('img');
-      imgEl.src = URL.createObjectURL(foto.file);
+      foto.previewUrl ||= URL.createObjectURL(foto.file);
+      imgEl.src = foto.previewUrl;
       const badge = document.createElement('div');
       badge.className = 'thumb-badge';
       badge.textContent = `Foto ${i + 1}`;
       div.appendChild(imgEl); div.appendChild(badge);
       thumbs.appendChild(div);
     });
-    count.textContent = state.fotos.length;
-    actions.classList.toggle('hidden', state.fotos.length === 0);
+    const count = document.getElementById('photoCount');
+    if (count) count.textContent = state.fotos.length;
+    actions.classList.remove('hidden');
+    removeButton.hidden = state.fotos.length === 0;
+    processButton.disabled = state.fotos.length === 0 || state.processing;
   }
+
+  renderThumbs();
 
   document.getElementById('btnStep2Back').addEventListener('click', () => goToStep(1));
 
   document.getElementById('btnProcessar').addEventListener('click', async () => {
     if (!state.fotos.length) return;
-    const btn = document.getElementById('btnProcessar');
+    const btn = processButton;
     btn.disabled = true;
+    state.processing = true;
+    removeButton.disabled = true;
     btn.innerHTML = '<i data-lucide="loader"></i> Processando...';
     if (window.lucide) window.lucide.createIcons();
 
@@ -680,8 +795,10 @@ function initStep2() {
       }
     }
 
+    state.processing = false;
+    removeButton.disabled = false;
     btn.disabled = false;
-    btn.innerHTML = '<i data-lucide="cpu"></i> Processar';
+    btn.innerHTML = `<i data-lucide="cpu"></i> Processar <span id="photoCount">${state.fotos.length}</span> foto(s)`;
     if (window.lucide) window.lucide.createIcons();
 
     state.reviewIdx = 0;
@@ -1018,18 +1135,38 @@ function renderReview() {
 
   // Dropdown de alunos
   const alunoSel = document.getElementById('reviewAluno');
-  alunoSel.innerHTML = '<option value="">— Selecione o aluno —</option>';
-  state.turmaAlunos.forEach(a => {
-    const opt = document.createElement('option');
-    opt.value = a.matricula;
-    opt.textContent = `${a.nome} (${a.matricula})`;
-    alunoSel.appendChild(opt);
-  });
+  const renderAlunoOptions = () => {
+    const selectedByOtherPhotos = new Set(
+      state.resultados
+        .filter(result => result !== r && result.alunoMatricula != null)
+        .map(result => String(result.alunoMatricula))
+    );
+    if (r.alunoMatricula != null) selectedByOtherPhotos.add(String(r.alunoMatricula));
+
+    alunoSel.innerHTML = '<option value="">— Selecione o aluno —</option>';
+    const alreadySelected = document.createElement('optgroup');
+    alreadySelected.label = 'Já selecionados';
+    const remainingStudents = document.createElement('optgroup');
+    remainingStudents.label = 'Alunos';
+
+    state.turmaAlunos.forEach(aluno => {
+      const opt = document.createElement('option');
+      opt.value = aluno.matricula;
+      opt.textContent = `${aluno.nome} (${aluno.matricula})`;
+      (selectedByOtherPhotos.has(String(aluno.matricula)) ? alreadySelected : remainingStudents).appendChild(opt);
+    });
+
+    if (remainingStudents.children.length) alunoSel.appendChild(remainingStudents);
+    if (alreadySelected.children.length) alunoSel.appendChild(alreadySelected);
+    alunoSel.value = r.alunoMatricula == null ? '' : String(r.alunoMatricula);
+  };
+  renderAlunoOptions();
 
   alunoSel.onchange = () => {
     const aluno = state.turmaAlunos.find(a => String(a.matricula) === alunoSel.value);
     r.alunoMatricula = aluno?.matricula || null;
     r.alunoNome = aluno?.nome || null;
+    renderAlunoOptions();
   };
 
   // Botões de Rádio (Flexbox) para Formas do Gabarito
@@ -1259,10 +1396,14 @@ async function rotateCurrentFoto(direction) {
     foto.file = new File([blob], foto.file ? foto.file.name : 'foto_rotated.jpg', { type: 'image/jpeg' });
 
     // Atualiza thumbnail no passo 2 se existir
-    const thumbsContainer = document.getElementById('step2Thumbs');
+    const thumbsContainer = document.getElementById('thumbsGrid');
     if (thumbsContainer && thumbsContainer.children[r.fotoIdx]) {
       const thumbImg = thumbsContainer.children[r.fotoIdx].querySelector('img');
-      if (thumbImg) thumbImg.src = URL.createObjectURL(foto.file);
+      if (thumbImg) {
+        if (foto.previewUrl) URL.revokeObjectURL(foto.previewUrl);
+        foto.previewUrl = URL.createObjectURL(foto.file);
+        thumbImg.src = foto.previewUrl;
+      }
     }
 
     // 3. Re-executa o worker para detectar os 4 cantos pelo QR pattern na nova orientação
@@ -1284,7 +1425,7 @@ async function rotateCurrentFoto(direction) {
     recalcularNota(state.resultados[rIdx]);
     showToast('Imagem rotacionada e marcadores lidos!', 'success');
   } catch (err) {
-    AppErrors.report(err, '[OMR Rotate] Falha ao processar imagem');
+    console.error('[OMR Rotate]', err);
     state.resultados[rIdx] = {
       ...r,
       answers: null,
@@ -1299,6 +1440,45 @@ async function rotateCurrentFoto(direction) {
 }
 
 function initStep3() {
+  const reviewCanvas = document.getElementById('reviewCanvas');
+  if (reviewCanvas) {
+    const panel = reviewCanvas.closest('.review-image-panel');
+    const lens = document.createElement('canvas');
+    const lensSize = 160;
+    const zoom = 4;
+    lens.className = 'review-magnifier';
+    lens.width = lens.height = lensSize * 2;
+    lens.style.width = `${lensSize}px`;
+    lens.style.height = `${lensSize}px`;
+    lens.setAttribute('aria-hidden', 'true');
+    panel.appendChild(lens);
+
+    const lensCtx = lens.getContext('2d');
+    const hideLens = () => { lens.style.display = 'none'; };
+    reviewCanvas.title = 'Passe o mouse sobre a imagem para ampliar';
+    reviewCanvas.addEventListener('mousemove', (event) => {
+      const rect = reviewCanvas.getBoundingClientRect();
+      if (!rect.width || !rect.height || !reviewCanvas.width || !reviewCanvas.height) return;
+
+      const x = (event.clientX - rect.left) * reviewCanvas.width / rect.width;
+      const y = (event.clientY - rect.top) * reviewCanvas.height / rect.height;
+      const sourceW = lens.width / zoom * reviewCanvas.width / rect.width;
+      const sourceH = lens.height / zoom * reviewCanvas.height / rect.height;
+      const sx = Math.max(0, Math.min(reviewCanvas.width - sourceW, x - sourceW / 2));
+      const sy = Math.max(0, Math.min(reviewCanvas.height - sourceH, y - sourceH / 2));
+      const panelRect = panel.getBoundingClientRect();
+
+      lensCtx.clearRect(0, 0, lens.width, lens.height);
+      lensCtx.imageSmoothingEnabled = true;
+      lensCtx.imageSmoothingQuality = 'high';
+      lensCtx.drawImage(reviewCanvas, sx, sy, sourceW, sourceH, 0, 0, lens.width, lens.height);
+      lens.style.left = `${event.clientX - panelRect.left - lensSize / 2}px`;
+      lens.style.top = `${event.clientY - panelRect.top - lensSize / 2}px`;
+      lens.style.display = 'block';
+    });
+    reviewCanvas.addEventListener('mouseleave', hideLens);
+  }
+
   const toggleBtn = document.getElementById('btnToggleReviewView');
   if (toggleBtn) {
     toggleBtn.addEventListener('click', () => {
@@ -1499,6 +1679,7 @@ function initStep4() {
     progress.classList.remove('hidden');
     bar.style.width = '10%';
     status.textContent = `Enviando ${payloads.length} nota(s)...`;
+    state.launching = true;
 
     // Divide em lotes de 20.
     // NOTA: não reutilizamos 'token' aqui — registrarResultadoInstrumentoLista
@@ -1515,7 +1696,7 @@ function initStep4() {
         sent += batch.length;
       } catch (err) {
         errors += batch.length;
-        AppErrors.report(err, '[OMR Leitor] Erro no lote');
+        console.error('[OMR Leitor] Erro no lote:', err);
         showToast(`Erro em lote: ${err.message}`, 'error');
       }
       const pct = Math.round(((i + BATCH) / payloads.length) * 100);
@@ -1537,6 +1718,7 @@ function initStep4() {
     }
 
     if (window.lucide) window.lucide.createIcons();
+    state.launching = false;
   });
 }
 

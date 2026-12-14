@@ -14,6 +14,8 @@ class TabController {
         this.cardsView = viewEl.querySelector('.cards-view-container');
         this.cardsGrid = viewEl.querySelector('.cards-grid-container');
         this.cardsLoading = viewEl.querySelector('.cards-loading');
+        this.btnExpandAll = viewEl.querySelector('.btn-expand-all');
+        this.btnCollapseAll = viewEl.querySelector('.btn-collapse-all');
         
         this.gridHeader = viewEl.querySelector('.grid-header');
         this.gridTitle = viewEl.querySelector('.grid-title');
@@ -47,6 +49,21 @@ class TabController {
         this.bodyRow.addEventListener('keydown', (e) => this.navegarComSetas(e));
         this.btnPreencherZeros.addEventListener('click', () => this.preencherVaziosComZero());
         this.btnSalvar.addEventListener('click', () => this.salvarDadosLote());
+        this.btnExpandAll.addEventListener('click', () => this.setAllCardsExpanded(true));
+        this.btnCollapseAll.addEventListener('click', () => this.setAllCardsExpanded(false));
+    }
+
+    setCardExpanded(card, expanded) {
+        const instruments = card.querySelector('.turma-card-instruments');
+        const toggle = card.querySelector('.turma-card-toggle');
+        instruments.hidden = !expanded;
+        toggle.setAttribute('aria-expanded', String(expanded));
+        toggle.setAttribute('aria-label', expanded ? 'Recolher instrumentos' : 'Expandir instrumentos');
+        toggle.title = expanded ? 'Recolher instrumentos' : 'Expandir instrumentos';
+    }
+
+    setAllCardsExpanded(expanded) {
+        this.cardsGrid.querySelectorAll('.turma-card').forEach(card => this.setCardExpanded(card, expanded));
     }
 
     preencherVaziosComZero() {
@@ -114,16 +131,43 @@ class TabController {
 
                 const card = document.createElement('div');
                 card.className = 'turma-card';
-                card.innerHTML = `
-                    <div class="turma-card-header">
-                        <h4 class="turma-card-title">${cardTitle}</h4>
-                    </div>
-                    <div class="turma-card-instruments">
-                        <span class="instrument-loading-tag">Carregando instrumentos...</span>
-                    </div>
-                `;
+                const header = document.createElement('div');
+                header.className = 'turma-card-header';
 
-                card.addEventListener('click', () => this.carregarTabela(esc, tur, disc));
+                const openButton = document.createElement('button');
+                openButton.className = 'turma-card-open';
+                openButton.type = 'button';
+                openButton.title = `Abrir ${cardTitle}`;
+                const title = document.createElement('span');
+                title.className = 'turma-card-title';
+                title.textContent = cardTitle;
+                openButton.appendChild(title);
+                openButton.addEventListener('click', () => this.carregarTabela(esc, tur, disc));
+
+                const instrumentsId = `turma-instruments-${this.id}-${cardsToFetch.length}`;
+                const toggleButton = document.createElement('button');
+                toggleButton.className = 'turma-card-toggle';
+                toggleButton.type = 'button';
+                toggleButton.setAttribute('aria-expanded', 'false');
+                toggleButton.setAttribute('aria-controls', instrumentsId);
+                toggleButton.setAttribute('aria-label', 'Expandir instrumentos');
+                toggleButton.title = 'Expandir instrumentos';
+                toggleButton.innerHTML = '<i data-lucide="chevron-down"></i>';
+                toggleButton.addEventListener('click', () => {
+                    this.setCardExpanded(card, toggleButton.getAttribute('aria-expanded') !== 'true');
+                });
+
+                const instruments = document.createElement('div');
+                instruments.className = 'turma-card-instruments';
+                instruments.id = instrumentsId;
+                instruments.hidden = true;
+                const loadingTag = document.createElement('span');
+                loadingTag.className = 'instrument-loading-tag';
+                loadingTag.textContent = 'Carregando instrumentos...';
+                instruments.appendChild(loadingTag);
+
+                header.append(openButton, toggleButton);
+                card.append(header, instruments);
                 grid.appendChild(card);
 
                 cardsToFetch.push({
@@ -142,6 +186,7 @@ class TabController {
 
         // Fetch instruments in background (batched)
         this.carregarInstrumentosNosCards(cardsToFetch);
+        if (window.lucide) window.lucide.createIcons();
     }
 
     async carregarInstrumentosNosCards(cardsData) {
@@ -291,14 +336,14 @@ class TabController {
         } else {
             instrumentos.forEach(ins => {
                 const th = document.createElement('th');
-                th.innerHTML = `${ins.nome}<br><small style="color:var(--text-muted);font-weight:normal;">Peso: ${ins.peso || 1}</small>`;
+                th.innerHTML = `${escapeHtml(ins.nome)}<br><small style="color:var(--text-muted);font-weight:normal;">Peso: ${escapeHtml(ins.peso || 1)}</small>`;
                 this.headRow.appendChild(th);
             });
         }
 
         alunos.forEach(alu => {
             const tr = document.createElement('tr');
-            tr.innerHTML = `<td class="cell-text col-aluno" style="font-weight: 500;">${alu.nome}</td>`;
+            tr.innerHTML = `<td class="cell-text col-aluno" style="font-weight: 500;">${escapeHtml(alu.nome)}</td>`;
             
             if (instrumentos.length === 0) {
                 const td = document.createElement('td');
@@ -318,6 +363,13 @@ class TabController {
                     inp.value = prevVal;
                     inp.setAttribute('data-id-aluno', alu.matricula);
                     inp.setAttribute('data-id-inst', ins.id);
+                    const resultadoExistente = alu.idResultados?.[ins.id];
+                    if (resultadoExistente?.idResultadoInstrumento != null) {
+                        inp.setAttribute('data-id-resultado', resultadoExistente.idResultadoInstrumento);
+                    }
+                    if (resultadoExistente?.dataRealizacao) {
+                        inp.setAttribute('data-data-resultado', resultadoExistente.dataRealizacao);
+                    }
                     inp.setAttribute('data-original-val', prevVal);
                     
                     let dataParaEnvio = ins.dataAplicacao || ins.dataRealizacao || ins.data;
@@ -337,6 +389,15 @@ class TabController {
                     inp.setAttribute('data-data-realizacao', dataParaEnvio);
                     
                     inp.addEventListener('input', () => this.registrarMudanca(inp));
+                    inp.addEventListener('keydown', (e) => {
+                        if (e.key !== '[' && e.key !== ']') return;
+                        e.preventDefault();
+
+                        const atual = inp.value.trim() === '' ? 0 : Number(inp.value);
+                        const incremento = e.key === '[' ? 0.5 : -0.5;
+                        inp.value = String(Math.min(10, Math.max(0, atual + incremento)));
+                        inp.dispatchEvent(new Event('input', { bubbles: true }));
+                    });
                     
                     td.appendChild(inp);
                     tr.appendChild(td);
@@ -357,14 +418,19 @@ class TabController {
         
         const key = `${idA}-${idI}`;
         
-        if (nV !== oV && nV !== '') {
+        if (nV !== oV) {
             inp.classList.add('changed');
             this.statePayloads[key] = {
                 payload: {
                     idInstrumento: parseInt(idI, 10),
                     idAluno: parseInt(idA, 10),
-                    dsAproveitamento: parseFloat(nV),
-                    dataRealizacao: dataResolvida 
+                    ...(nV === '' && inp.getAttribute('data-id-resultado')
+                        ? { idResultadoInstrumento: parseInt(inp.getAttribute('data-id-resultado'), 10) }
+                        : {}),
+                    dsAproveitamento: nV === '' ? null : parseFloat(nV),
+                    dataRealizacao: nV === ''
+                        ? (inp.getAttribute('data-data-resultado') || dataResolvida)
+                        : dataResolvida
                 },
                 inputRef: inp
             };
@@ -405,7 +471,7 @@ class TabController {
 
                 item.inputRef.classList.remove('changed');
                 item.inputRef.classList.add('saved');
-                item.inputRef.setAttribute('data-original-val', item.payload.dsAproveitamento);
+                item.inputRef.setAttribute('data-original-val', item.inputRef.value.trim());
                 delete this.statePayloads[ks[index]];
                 setTimeout(() => item.inputRef.classList.remove('saved'), 3000);
             });
@@ -519,7 +585,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     } catch (err) {
         showToast(`Erro na inicialização: ${err.message}`, 'error');
-        loadingState.innerHTML = `<p style="color:var(--error);">Falha: ${err.message}</p>`;
+        loadingState.innerHTML = `<p style="color:var(--error);">Falha: ${escapeHtml(err.message)}</p>`;
     }
 
     // Floating Nav Drawer Toggle
@@ -613,6 +679,15 @@ document.addEventListener('DOMContentLoaded', async () => {
     const openOMRModal = () => {
         if (!omrModal) return;
         omrModal.classList.remove('hidden');
+        omrModal.querySelectorAll('.tab-nav-btn').forEach(btn => {
+            const active = btn.dataset.tab === 'leitor';
+            btn.classList.toggle('active', active);
+        });
+        omrModal.querySelectorAll('.tab-content').forEach(tab => {
+            const active = tab.id === 'tab-leitor';
+            tab.classList.toggle('active', active);
+            tab.classList.toggle('hidden', !active);
+        });
         if (window.lucide) window.lucide.createIcons();
         if (typeof window.atualizarPreviewGrade === 'function') {
             window.atualizarPreviewGrade();
@@ -650,7 +725,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         // 1. Criar Botão da Aba
         const btn = document.createElement('button');
         btn.className = 'tab-button tab-label';
-        btn.innerHTML = `<span>Nova aba</span> <div class="tab-close" data-target="${tId}"><i data-lucide="x"></i></div>`;
+        btn.innerHTML = `<span>Nova aba</span> <div class="tab-close" data-target="${escapeHtml(tId)}"><i data-lucide="x"></i></div>`;
         btn.addEventListener('click', (e) => {
             if(e.target.closest('.tab-close')) return; // ignora se clicou no fechar
             alternarAba(tId);
@@ -729,7 +804,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         if (type === 'error') icon = 'alert-circle';
         if (type === 'warning') icon = 'alert-triangle';
 
-        toast.innerHTML = `<i data-lucide="${icon}"></i> <span>${message}</span>`;
+        toast.innerHTML = `<i data-lucide="${escapeHtml(icon)}"></i> <span>${escapeHtml(message)}</span>`;
         container.appendChild(toast);
         
         if (window.lucide) window.lucide.createIcons();
