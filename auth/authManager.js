@@ -6,7 +6,9 @@
  *   - Service Worker (background.js): realiza o refresh diretamente via trySilentTokenRefresh.
  *   - Páginas de extensão (dashboard, chamada, avaliacoes): delega o refresh ao SW via sendMessage.
  *
- * Carregado antes de api/escolaRS.js em todos os contextos.
+ * Carregado depois de auth/authStorage.js e antes de api/escolaRS.js
+ * em todos os contextos. O access token vive em chrome.storage.session
+ * (ver AuthStorage); este módulo só mantém o cache em memória.
  */
 const AuthManager = (() => {
   // ── Estado Interno ────────────────────────────────────────────────────────
@@ -29,11 +31,15 @@ const AuthManager = (() => {
   // são notificados automaticamente por este listener.
   if (typeof chrome !== 'undefined' && chrome.storage?.onChanged) {
     chrome.storage.onChanged.addListener((changes, namespace) => {
-      if (namespace === 'local' && 'escolaRsToken' in changes) {
+      if (namespace === 'session' && 'escolaRsToken' in changes) {
         _token = changes.escolaRsToken.newValue || null;
         if (_token) {
           console.log(`${LOG} Cache atualizado via storage.onChanged.`);
         }
+      }
+      // Logout detectado (documento removido): não manter token em memória.
+      if (namespace === 'local' && changes.nrDoc && !changes.nrDoc.newValue) {
+        _token = null;
       }
     });
   }
@@ -59,8 +65,7 @@ const AuthManager = (() => {
   }
 
   async function _readStorage() {
-    const { escolaRsToken } = await chrome.storage.local.get('escolaRsToken');
-    _token = escolaRsToken || null;
+    _token = await AuthStorage.getAccessToken();
     return _token;
   }
 
@@ -163,7 +168,7 @@ const AuthManager = (() => {
 
       // Outra requisição paralela pode já ter renovado antes de nós no storage.
       // Lê o storage sem sobrescrever _token com o token velho que falhou.
-      const { escolaRsToken } = await chrome.storage.local.get('escolaRsToken');
+      const escolaRsToken = await AuthStorage.getAccessToken();
       if (escolaRsToken && escolaRsToken !== staleToken && !isJwtExpired(escolaRsToken)) {
         console.log(`${LOG} Token mais recente já disponível no storage.`);
         _token = escolaRsToken;

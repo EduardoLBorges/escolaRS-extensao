@@ -55,6 +55,39 @@ async function readErrorBody(response) {
   try { return await response.text(); } catch { return ''; }
 }
 
+// ─── Allowlist de Endpoints ──────────────────────────────────────────────────
+//
+// fetchEscolaRS só chama rotas relativas conhecidas da API do professor.
+// URL absoluta, traversal (../), query/fragmento e qualquer rota fora da
+// lista são rejeitados antes de obter token ou fazer a requisição, para
+// que um endpoint montado com dados inesperados não vire uma chamada
+// arbitrária com o Bearer do professor.
+const ALLOWED_ENDPOINT_PATTERNS = [
+  /^listarEscolasDoProfessorEChamadas\/\d+$/,
+  /^listarAulasDaTurmaComResultado\/[^/]+\/[^/]+\/[^/]+\/false$/,
+  /^chamada$/,
+  /^buscarFotoDoAluno\/[^/]+\/[^/]+$/,
+  /^listarAvaliacoesTurma\/[^/]+\/[^/]+\/[^/]+$/,
+  /^registrarResultadoInstrumentoLista$/,
+  /^gravarResultadoPeriodoEmLista\/turma\/[^/]+\/disciplina\/[^/]+\/rh\/[^/]+\/periodo\/[^/]+$/,
+  /^gerarXls\/[^/]+\/[^/]+\/[^/]+\/[^/]+$/,
+  /^listarAproveitamentosInstrumento\/[^/]+$/,
+  /^v2\/calcularAproveitamentos\/professor\/[^/]+\/turma\/[^/]+\/disciplina\/[^/]+\/periodo\/[^/]+\/area\/false$/,
+];
+
+function isAllowedEscolaRsEndpoint(endpoint) {
+  if (typeof endpoint !== 'string' || !endpoint) return false;
+  // Sem esquema, sem barra inicial, sem query/fragmento e sem segmentos
+  // vazios, "." ou ".." (inclusive codificados).
+  if (/^[a-z][a-z0-9+.-]*:/i.test(endpoint)) return false;
+  if (endpoint.startsWith('/') || endpoint.includes('\\')) return false;
+  if (/[?#\s]/.test(endpoint)) return false;
+  if (/%2f|%5c|%2e/i.test(endpoint)) return false;
+  const segments = endpoint.split('/');
+  if (segments.some((segment) => !segment || segment === '.' || segment === '..')) return false;
+  return ALLOWED_ENDPOINT_PATTERNS.some((pattern) => pattern.test(endpoint));
+}
+
 // ─── Core Fetch ──────────────────────────────────────────────────────────────
 
 /**
@@ -67,6 +100,9 @@ async function readErrorBody(response) {
  * @returns {Promise<Object>} Resposta JSON da API.
  */
 async function fetchEscolaRS(endpoint, options = {}, timeout = API_TIMEOUT) {
+  if (!isAllowedEscolaRsEndpoint(endpoint)) {
+    throw new Error(`Endpoint não permitido: ${endpoint}`);
+  }
   const url = `${API_BASE_URL}/${endpoint}`;
 
   for (let attempt = 1; attempt <= MAX_RETRY_ATTEMPTS; attempt++) {
@@ -118,13 +154,10 @@ async function fetchEscolaRS(endpoint, options = {}, timeout = API_TIMEOUT) {
  */
 async function executeBackgroundTokenRefresh(refreshToken) {
   try {
-    const { escolaRsClientId, escolaRsToken } = await chrome.storage.local.get([
-      'escolaRsClientId',
-      'escolaRsToken',
-    ]);
+    const escolaRsToken = await AuthStorage.getAccessToken();
     const token = String(escolaRsToken || '').replace(/^Bearer\s+/i, '');
     const tokenPayload = token.split('.')[1];
-    let clientId = escolaRsClientId || null;
+    let clientId = await AuthStorage.getClientId();
 
     // Migra instalações existentes: o access token emitido pelo portal inclui
     // o client_id na claim aud (string ou array, conforme o formato do JWT).
@@ -158,9 +191,9 @@ async function executeBackgroundTokenRefresh(refreshToken) {
     const data = await res.json();
     if (data.access_token && data.token_type) {
       const novoToken = `${data.token_type} ${data.access_token}`;
-      const updateData = { escolaRsToken: novoToken };
-      if (data.refresh_token) updateData.escolaRsRefreshToken = data.refresh_token;
-      await chrome.storage.local.set(updateData);
+      await AuthStorage.setAccessToken(novoToken);
+      if (clientId) await AuthStorage.setClientId(clientId);
+      if (data.refresh_token) await AuthStorage.setRefreshToken(data.refresh_token);
       if (typeof AuthManager !== 'undefined' && AuthManager.update) {
         AuthManager.update(novoToken);
       }
@@ -199,16 +232,18 @@ async function trySilentTokenRefresh(staleToken = null) {
   };
 
   try {
-    // 1. Verifica se já existe token mais novo no storage (outra requisição pode ter renovado).
-    const { escolaRsToken: stored } = await chrome.storage.local.get('escolaRsToken');
+    // 1. Verifica se já existe token mais novo na sessão (outra requisição pode ter renovado).
+    const stored = await AuthStorage.getAccessToken();
     // Um token diferente também pode estar vencido; só reutilize um token válido.
     if (stored && stored !== staleToken && !isAccessTokenExpired(stored)) return stored;
 
     // 2. Tenta POST com o refresh_token (mais rápido e silencioso).
-    const { escolaRsRefreshToken } = await chrome.storage.local.get('escolaRsRefreshToken');
-    if (escolaRsRefreshToken) {
+    // getRefreshToken descriptografa o registro guardado e aplica a
+    // expiração máxima; sem registro válido, cai para o popup de login.
+    const refreshToken = await AuthStorage.getRefreshToken();
+    if (refreshToken) {
       console.log(`${LOG_PREFIX} Tentando renovação via POST (refresh_token)...`);
-      const newToken = await executeBackgroundTokenRefresh(escolaRsRefreshToken);
+      const newToken = await executeBackgroundTokenRefresh(refreshToken);
       if (newToken) {
         console.log(`${LOG_PREFIX} Renovação via POST bem-sucedida.`);
         return newToken;
@@ -231,10 +266,13 @@ async function trySilentTokenRefresh(staleToken = null) {
       };
 
       storageListener = async (changes, namespace) => {
-        if (namespace !== 'local') return;
+        const tokenChanged = namespace === 'session' && changes.escolaRsToken?.newValue;
+        const documentChanged = namespace === 'local' && changes.nrDoc?.newValue;
+        if (!tokenChanged && !documentChanged) return;
 
-        if (changes.escolaRsToken?.newValue || changes.nrDoc?.newValue) {
-          const { escolaRsToken: curToken, nrDoc: curDoc } = await chrome.storage.local.get(['escolaRsToken', 'nrDoc']);
+        {
+          const curToken = await AuthStorage.getAccessToken();
+          const curDoc = await AuthStorage.getDocumentNumber();
           if (curToken && curToken !== staleToken) {
             // Se já temos ambos token e nrDoc, conclui imediatamente
             if (curDoc) {
@@ -244,7 +282,7 @@ async function trySilentTokenRefresh(staleToken = null) {
 
             // Se temos apenas o token, aguarda até 2s para o nrDoc ser persistido pelo content.js/webRequest
             setTimeout(async () => {
-              const { escolaRsToken: t } = await chrome.storage.local.get('escolaRsToken');
+              const t = await AuthStorage.getAccessToken();
               if (t && t !== staleToken) {
                 finishSuccess(t);
               }
