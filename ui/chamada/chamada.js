@@ -19,7 +19,8 @@ let state = {
   currentDateDL: new Date(),
   selectedDateDL: null,
   viewFilters: { escola: '', turma: '' },
-  isWeekView: false
+  isWeekView: false,
+  aulasPrevistasUltimoFoco: null
 };
 
 // --- Início: Inicialização ---
@@ -142,6 +143,18 @@ function setupEventListeners() {
 
   document.getElementById('btnCloseViewScheduleModal').addEventListener('click', () => {
     document.getElementById('viewScheduleModal').classList.add('hidden');
+  });
+
+  document.getElementById('btnAulasPrevistas')?.addEventListener('click', openAulasPrevistasModal);
+  document.getElementById('btnCloseAulasPrevistasModal')?.addEventListener('click', closeAulasPrevistasModal);
+  document.getElementById('aulasPrevistasModal')?.addEventListener('click', (e) => {
+    if (e.target.id === 'aulasPrevistasModal') closeAulasPrevistasModal();
+  });
+  document.addEventListener('keydown', (e) => {
+    const modal = document.getElementById('aulasPrevistasModal');
+    if (e.key === 'Escape' && modal && !modal.classList.contains('hidden')) {
+      closeAulasPrevistasModal();
+    }
   });
 
   document.getElementById('btnSettings').addEventListener('click', openSettingsModal);
@@ -311,15 +324,25 @@ function mapearAulasDaSemana() {
             const arr = state.mapaAulasPorDiaDaSemana.get(jsDay);
 
             const existe = arr.find(a => String(a.disciplina.id) === String(disciplina.id) && String(a.turma.id) === String(turma.id));
+            const detalhePeriodo = {
+              periodo: aulaConfig.periodoAula,
+              siglaTurno: AulasPrevistas.normalizarSiglaTurno(aulaConfig.siglaTurno)
+            };
             if (existe) {
               existe.periodos.push(aulaConfig.periodoAula);
+              existe.periodosDetalhes.push(detalhePeriodo);
+              existe.turno = AulasPrevistas.siglaTurnoUnica(existe.periodosDetalhes.map(detalhe => ({
+                siglaTurno: detalhe.siglaTurno
+              })));
             } else {
               arr.push({
                 escolaNome: escola.nome,
                 idCalenEstab: aulaConfig.idCalenEstab || disciplina.chamadas?.[0]?.idCalenEstab || null,
                 turma: turma,
                 disciplina: disciplina,
-                periodos: [aulaConfig.periodoAula]
+                periodos: [aulaConfig.periodoAula],
+                periodosDetalhes: [detalhePeriodo],
+                turno: detalhePeriodo.siglaTurno
               });
             }
           }
@@ -337,12 +360,16 @@ function mapearAulasDaSemana() {
 
           const arr = state.mapaAulasPorDataEspecifica.get(dataIso);
           if (!arr.find(a => String(a.disciplina.id) === String(disciplina.id) && String(a.turma.id) === String(turma.id))) {
+            const periodos = chamada.qtPeriodos ? Array.from({ length: chamada.qtPeriodos }, (_, i) => i + 1) : [1];
+            const turno = AulasPrevistas.siglaTurnoUnica(disciplina.listaAulasNaTurmaDisciplina);
             arr.push({
               escolaNome: escola.nome,
               idCalenEstab: chamada.idCalenEstab || null,
               turma: turma,
               disciplina: disciplina,
-              periodos: chamada.qtPeriodos ? Array.from({ length: chamada.qtPeriodos }, (_, i) => i + 1) : [1],
+              periodos,
+              periodosDetalhes: periodos.map(periodo => ({ periodo, siglaTurno: turno })),
+              turno,
               ehHistorico: true
             });
           }
@@ -470,7 +497,7 @@ function renderCalendar() {
       customClasses.forEach(c => {
         const foundAulaConfig = buildAulaConfigFromIds(c.idTurma, c.idDisciplina);
         if (foundAulaConfig) {
-          foundAulaConfig.periodos = c.periodos;
+          aplicarPeriodosComTurno(foundAulaConfig, c.periodos, c.turno);
           aulasRegulares.push(foundAulaConfig);
         }
       });
@@ -730,7 +757,7 @@ function getClassesObjForDate(dateObj) {
     customClasses.forEach(c => {
       const foundAulaConfig = buildAulaConfigFromIds(c.idTurma, c.idDisciplina);
       if (foundAulaConfig) {
-        foundAulaConfig.periodos = c.periodos;
+        aplicarPeriodosComTurno(foundAulaConfig, c.periodos, c.turno);
         aulasRegulares.push(foundAulaConfig);
       }
     });
@@ -823,7 +850,7 @@ function createClassForm(aulaConfig, dataStr, index, isoDate) {
   const div = document.createElement('div');
   div.className = 'class-card';
 
-  const { turma, disciplina, escolaNome, periodos } = aulaConfig;
+  const { turma, disciplina, escolaNome, periodos, periodosDetalhes, turno } = aulaConfig;
 
   const [d, m, y] = dataStr.split('/');
   // isoDate is passed via param agora
@@ -983,8 +1010,8 @@ function createClassForm(aulaConfig, dataStr, index, isoDate) {
   div.innerHTML = `
     <div class="class-header" style="justify-content: flex-start; align-items: center; gap: 10px;">
       <div style="flex-grow: 1;">
-        <h3 class="class-title">${turma.nome} - ${disciplina.nome}</h3>
-        <p class="class-meta">${escolaNome} • ${qtPeriodos} Período(s): ${periodos.join(', ')}</p>
+        <h3 class="class-title">${escapeHtml(turma.nome)} - ${escapeHtml(disciplina.nome)}</h3>
+        <p class="class-meta">${escapeHtml(escolaNome)} • ${qtPeriodos} Período(s): ${escapeHtml(AulasPrevistas.formatarPeriodosComTurno(periodos, periodosDetalhes, turno))}</p>
       </div>
       <div class="dropdown" style="position: relative;">
         <button type="button" class="btn-icon dropdown-toggle" title="Opções" style="background:transparent; border:none; color:var(--text-muted);">
@@ -1335,6 +1362,17 @@ function getCustomScheduleForDate(isoDate) {
   return sorted.find(h => h.dataInicio <= isoDate);
 }
 
+function aplicarPeriodosComTurno(aulaConfig, periodos, turno) {
+  const siglaTurno = AulasPrevistas.normalizarSiglaTurno(turno) || aulaConfig.turno || null;
+  aulaConfig.periodos = Array.isArray(periodos) && periodos.length > 0 ? periodos : [1];
+  aulaConfig.turno = siglaTurno;
+  aulaConfig.periodosDetalhes = aulaConfig.periodos.map(periodo => ({
+    periodo,
+    siglaTurno
+  }));
+  return aulaConfig;
+}
+
 function buildAulaConfigFromIds(idTurma, idDisc) {
   let aulaConfig = null;
   state.escolas.forEach(e => {
@@ -1342,12 +1380,15 @@ function buildAulaConfigFromIds(idTurma, idDisc) {
       if (parseInt(t.id) === parseInt(idTurma)) {
         t.disciplinas.forEach(d => {
           if (parseInt(d.id) === parseInt(idDisc)) {
+            const turno = AulasPrevistas.siglaTurnoUnica(d.listaAulasNaTurmaDisciplina);
             aulaConfig = {
               escolaNome: e.nome,
               idCalenEstab: null,
               turma: t,
               disciplina: d,
-              periodos: [1] // Default
+              periodos: [1], // Default
+              periodosDetalhes: [{ periodo: 1, siglaTurno: turno }],
+              turno
             };
           }
         });
@@ -1358,6 +1399,127 @@ function buildAulaConfigFromIds(idTurma, idDisc) {
 }
 
 // --- Modal Logic ---
+
+function formatarNumeroAulas(valor) {
+  return valor === null || valor === undefined ? '—' : String(valor);
+}
+
+function formatarPercentualAulas(valor) {
+  return valor === null || valor === undefined
+    ? '—'
+    : `${valor.toLocaleString('pt-BR', { maximumFractionDigits: 1 })}%`;
+}
+
+function renderAulasPrevistasModal() {
+  const container = document.getElementById('aulasPrevistasContent');
+  if (!container) return;
+
+  const { itens, totais } = AulasPrevistas.montarRelacao(state.escolas);
+  if (itens.length === 0) {
+    container.innerHTML = `
+      <div class="empty-state">
+        <i data-lucide="calendar-x" style="width:48px;height:48px;margin:0 auto 10px;color:#cbd5e1;display:block;"></i>
+        Nenhuma turma encontrada nos dados sincronizados.
+      </div>`;
+    lucide.createIcons({ nodes: [container] });
+    return;
+  }
+
+  const itensPorEscola = new Map();
+  itens.forEach(item => {
+    if (!itensPorEscola.has(item.escolaNome)) itensPorEscola.set(item.escolaNome, []);
+    itensPorEscola.get(item.escolaNome).push(item);
+  });
+
+  const escolasHtml = [...itensPorEscola.entries()].map(([escolaNome, itensEscola]) => `
+    <section class="aulas-previstas-escola">
+      <h3>${escapeHtml(escolaNome)}</h3>
+      <div class="aulas-previstas-table-wrap">
+        <table class="aulas-previstas-table">
+          <thead>
+            <tr>
+              <th>Turma / Disciplina</th>
+              <th style="text-align:center;">Previstas</th>
+              <th style="text-align:center;">Dadas</th>
+              <th style="text-align:center;">Faltantes</th>
+              <th>Progresso</th>
+              <th>Grade semanal</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${itensEscola.map(item => {
+              const percentual = item.percentual;
+              const largura = percentual === null ? 0 : percentual;
+              const grade = item.gradeTexto === '—'
+                ? '—'
+                : `${item.gradeTexto}${item.aulasSemanais ? ` · ${item.aulasSemanais} aula(s)/semana` : ''}`;
+              return `
+                <tr>
+                  <td>
+                    <div class="aulas-previstas-turma">${escapeHtml(item.turmaNome)}</div>
+                    <div class="aulas-previstas-disciplina">${escapeHtml(item.disciplinaNome)}</div>
+                  </td>
+                  <td class="aulas-numero">${formatarNumeroAulas(item.previstas)}</td>
+                  <td class="aulas-numero">${formatarNumeroAulas(item.executadas)}</td>
+                  <td class="aulas-numero">${formatarNumeroAulas(item.faltantes)}</td>
+                  <td>
+                    <div class="aulas-previstas-progress" aria-label="Progresso de ${escapeHtml(item.turmaNome)}">
+                      <span class="aulas-previstas-progress-label">${formatarPercentualAulas(percentual)}</span>
+                      <div class="aulas-previstas-progress-bar" aria-hidden="true">
+                        <div class="aulas-previstas-progress-fill" style="width: ${largura}%;"></div>
+                      </div>
+                    </div>
+                  </td>
+                  <td class="aulas-previstas-grade">${escapeHtml(grade)}</td>
+                </tr>`;
+            }).join('')}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  `).join('');
+
+  container.innerHTML = `
+    <div class="aulas-previstas-summary" aria-label="Resumo geral de aulas">
+      <div class="aulas-previstas-summary-card">
+        <span class="aulas-previstas-summary-label">Previstas</span>
+        <span class="aulas-previstas-summary-value">${formatarNumeroAulas(totais.previstas)}</span>
+      </div>
+      <div class="aulas-previstas-summary-card">
+        <span class="aulas-previstas-summary-label">Dadas</span>
+        <span class="aulas-previstas-summary-value">${formatarNumeroAulas(totais.executadas)}</span>
+      </div>
+      <div class="aulas-previstas-summary-card">
+        <span class="aulas-previstas-summary-label">Faltantes</span>
+        <span class="aulas-previstas-summary-value">${formatarNumeroAulas(totais.faltantes)}</span>
+      </div>
+      <div class="aulas-previstas-summary-card">
+        <span class="aulas-previstas-summary-label">Progresso</span>
+        <span class="aulas-previstas-summary-value">${formatarPercentualAulas(totais.percentual)}</span>
+      </div>
+    </div>
+    ${escolasHtml}
+  `;
+}
+
+function openAulasPrevistasModal() {
+  const modal = document.getElementById('aulasPrevistasModal');
+  if (!modal) return;
+  state.aulasPrevistasUltimoFoco = document.activeElement;
+  renderAulasPrevistasModal();
+  modal.classList.remove('hidden');
+  document.getElementById('btnCloseAulasPrevistasModal')?.focus();
+}
+
+function closeAulasPrevistasModal() {
+  const modal = document.getElementById('aulasPrevistasModal');
+  if (!modal || modal.classList.contains('hidden')) return;
+  modal.classList.add('hidden');
+  if (state.aulasPrevistasUltimoFoco && typeof state.aulasPrevistasUltimoFoco.focus === 'function') {
+    state.aulasPrevistasUltimoFoco.focus();
+  }
+  state.aulasPrevistasUltimoFoco = null;
+}
 
 function openSettingsModal() {
   document.getElementById('viewScheduleModal').classList.add('hidden');
@@ -1949,7 +2111,7 @@ function renderHistoricalClassesForTurma() {
       rs.forEach(r => {
         const foundAulaconf = buildAulaConfigFromIds(r.idTurma, r.idDisciplina);
         if (foundAulaconf) {
-          foundAulaconf.periodos = r.periodos;
+          aplicarPeriodosComTurno(foundAulaconf, r.periodos, r.turno);
           aulasRegularesFallback.push(foundAulaconf);
         }
       });
