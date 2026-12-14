@@ -285,6 +285,8 @@ const AuthStorage = (() => {
     const area = sessionArea();
     if (area) await area.remove(ACCESS_TOKEN_KEY).catch(() => {});
     const keys = [
+      // Rascunhos de notas do professor anterior não sobrevivem à troca.
+      'escolaRsResultadosPeriodoPendentes',
       ACCESS_TOKEN_KEY,
       LEGACY_REFRESH_TOKEN_KEY,
       ENCRYPTED_REFRESH_TOKEN_KEY,

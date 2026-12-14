@@ -1,3 +1,4 @@
 tests/*
 !tests/auth-v2.test.js
+!tests/dashboard-rascunhos.test.js
 amostra/
