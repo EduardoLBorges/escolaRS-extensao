@@ -9,23 +9,29 @@
   let lastToken = null;
   let lastDocumentNumber = null;
 
-  function captureToken(headers) {
-    const authorization = headers.find((header) => header.name.toLowerCase() === 'authorization')?.value;
-    const match = authorization?.match(/^Bearer\s+(.+)$/i);
-    if (!match || authorization === lastToken) return;
+  // Token e documento da mesma requisição são registrados juntos via
+  // AuthStorage: numa troca de professor, a autenticação anterior é
+  // limpa antes de guardar a nova.
+  function captureFromRequest(details) {
+    const authorization = details.requestHeaders
+      ?.find((header) => header.name.toLowerCase() === 'authorization')?.value;
+    const hasToken = /^Bearer\s+.+$/i.test(authorization || '');
+    const documentNumber = details.url.match(/listarEscolasDoProfessorEChamadas\/(\d+)/)?.[1];
 
-    lastToken = authorization;
-    chrome.storage.local.set({ escolaRsToken: authorization }, () => {
-      AuthManager.update(authorization);
-    });
-  }
+    const capture = {};
+    if (hasToken && authorization !== lastToken) capture.accessToken = authorization;
+    if (documentNumber && documentNumber !== lastDocumentNumber) capture.nrDoc = documentNumber;
+    if (!Object.keys(capture).length) return;
 
-  function captureDocumentNumber(url) {
-    const documentNumber = url.match(/listarEscolasDoProfessorEChamadas\/(\d+)/)?.[1];
-    if (!documentNumber || documentNumber === lastDocumentNumber) return;
-
-    lastDocumentNumber = documentNumber;
-    chrome.storage.local.set({ nrDoc: documentNumber });
+    if (capture.accessToken) lastToken = capture.accessToken;
+    if (capture.nrDoc) lastDocumentNumber = capture.nrDoc;
+    AuthStorage.captureAuthentication(capture)
+      .then(() => {
+        if (capture.accessToken) AuthManager.update(capture.accessToken);
+      })
+      .catch((error) => {
+        console.warn('[Background] Falha ao registrar captura de autenticação:', error.message);
+      });
   }
 
   function notify(message) {
@@ -52,20 +58,38 @@
     register() {
       chrome.webRequest.onBeforeSendHeaders.addListener(
         (details) => {
-          captureToken(details.requestHeaders || []);
-          captureDocumentNumber(details.url);
+          captureFromRequest(details);
         },
         { urls: API_URL_PATTERNS },
         ['requestHeaders'],
       );
 
+      // Migração do formato antigo (access token em storage.local e
+      // refresh token em texto puro) logo na subida do service worker.
+      AuthStorage.migrateLegacyStorage().catch((error) => {
+        console.warn('[Background] Migração de autenticação falhou:', error.message);
+      });
+
       chrome.storage.onChanged.addListener((changes, namespace) => {
-        if (namespace !== 'local') return;
-        if (changes.escolaRsToken && !changes.escolaRsToken.newValue) {
+        if (namespace === 'session'
+            && changes.escolaRsToken && !changes.escolaRsToken.newValue) {
           lastToken = null;
           AuthManager.invalidate();
         }
-        if (changes.nrDoc && !changes.nrDoc.newValue) lastDocumentNumber = null;
+        if (namespace !== 'local') return;
+        if (changes.nrDoc && !changes.nrDoc.newValue) {
+          // Logout detectado: limpa autenticação e cache por completo.
+          lastDocumentNumber = null;
+          lastToken = null;
+          AuthStorage.clearAuthentication({ removeDocument: true }).catch(() => {});
+        }
+        // Troca de professor no mesmo navegador: a autenticação anterior
+        // já foi limpa por AuthStorage.setDocumentNumber antes do novo
+        // documento ser gravado; aqui resta garantir o cache de alunos.
+        if (changes.nrDoc?.oldValue && changes.nrDoc?.newValue
+            && changes.nrDoc.oldValue !== changes.nrDoc.newValue) {
+          DashboardCacheRepository.clear();
+        }
       });
 
       chrome.action.onClicked.addListener(async () => {
@@ -73,7 +97,7 @@
           await AuthenticationService.ensureAuthenticated();
           await openDashboard();
         } catch (error) {
-          AppErrors.report(error, 'Falha ao abrir dashboard');
+          console.warn('[Background] Falha ao abrir dashboard:', error.message);
           notify('Falha de autenticação com o Portal EscolaRS. Tente novamente.');
         }
       });

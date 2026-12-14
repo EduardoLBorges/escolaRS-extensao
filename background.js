@@ -1,5 +1,5 @@
 importScripts(
-  'utils/errors.js',
+  'auth/authStorage.js',
   'auth/authManager.js',
   'api/escolaRS.js',
   'utils/aluno.js',

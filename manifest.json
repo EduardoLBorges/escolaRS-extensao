@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Extensão EscolaRS",
-  "version": "0.5.3",
+  "version": "0.5.4",
   "icons": {
     "16": "images/icons/icon16.png",
     "48": "images/icons/icon48.png",
@@ -33,28 +33,9 @@
         "https://www.soe.rs.gov.br/*"
       ],
       "js": [
-        "utils/errors.js",
         "content.js"
       ],
       "run_at": "document_idle"
-    }
-  ],
-  "web_accessible_resources": [
-    {
-      "resources": [
-        "ui/dashboard/dashboard.html",
-        "ui/chamada/chamada.html",
-        "ui/avaliacoes/avaliacoes.html",
-        "ui/omr/omr.html",
-        "ui/omr/omr-worker.js",
-        "libs/xlsx.full.min.js",
-        "tests/gerar_dados_xls.html",
-        "tests/gerar_dados_xls.js",
-        "utils/errors.js"
-      ],
-      "matches": [
-        "<all_urls>"
-      ]
     }
   ]
 }
