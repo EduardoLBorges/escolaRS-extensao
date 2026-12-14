@@ -35,7 +35,7 @@ function showToast(msg, type = 'info') {
   const c = document.getElementById('toastContainer');
   const t = document.createElement('div');
   t.className = `toast ${type}`;
-  t.innerHTML = `<span>${msg}</span>`;
+  t.innerHTML = `<span>${escapeHtml(msg)}</span>`;
   c.appendChild(t);
   setTimeout(() => t.remove(), 4500);
 }
@@ -532,7 +532,7 @@ async function loadInstrumentos(turmaId, discId) {
     });
 
   } catch (err) {
-    periodSel.innerHTML = `<option value="">Erro: ${err.message}</option>`;
+    periodSel.innerHTML = `<option value="">Erro: ${escapeHtml(err.message)}</option>`;
     showToast(`Erro ao carregar instrumentos: ${err.message}`, 'error');
   } finally {
     indicator?.classList.add('hidden');

@@ -336,14 +336,14 @@ class TabController {
         } else {
             instrumentos.forEach(ins => {
                 const th = document.createElement('th');
-                th.innerHTML = `${ins.nome}<br><small style="color:var(--text-muted);font-weight:normal;">Peso: ${ins.peso || 1}</small>`;
+                th.innerHTML = `${escapeHtml(ins.nome)}<br><small style="color:var(--text-muted);font-weight:normal;">Peso: ${escapeHtml(ins.peso || 1)}</small>`;
                 this.headRow.appendChild(th);
             });
         }
 
         alunos.forEach(alu => {
             const tr = document.createElement('tr');
-            tr.innerHTML = `<td class="cell-text col-aluno" style="font-weight: 500;">${alu.nome}</td>`;
+            tr.innerHTML = `<td class="cell-text col-aluno" style="font-weight: 500;">${escapeHtml(alu.nome)}</td>`;
             
             if (instrumentos.length === 0) {
                 const td = document.createElement('td');
@@ -585,7 +585,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     } catch (err) {
         showToast(`Erro na inicialização: ${err.message}`, 'error');
-        loadingState.innerHTML = `<p style="color:var(--error);">Falha: ${err.message}</p>`;
+        loadingState.innerHTML = `<p style="color:var(--error);">Falha: ${escapeHtml(err.message)}</p>`;
     }
 
     // Floating Nav Drawer Toggle
@@ -725,7 +725,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         // 1. Criar Botão da Aba
         const btn = document.createElement('button');
         btn.className = 'tab-button tab-label';
-        btn.innerHTML = `<span>Nova aba</span> <div class="tab-close" data-target="${tId}"><i data-lucide="x"></i></div>`;
+        btn.innerHTML = `<span>Nova aba</span> <div class="tab-close" data-target="${escapeHtml(tId)}"><i data-lucide="x"></i></div>`;
         btn.addEventListener('click', (e) => {
             if(e.target.closest('.tab-close')) return; // ignora se clicou no fechar
             alternarAba(tId);
@@ -804,7 +804,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         if (type === 'error') icon = 'alert-circle';
         if (type === 'warning') icon = 'alert-triangle';
 
-        toast.innerHTML = `<i data-lucide="${icon}"></i> <span>${message}</span>`;
+        toast.innerHTML = `<i data-lucide="${escapeHtml(icon)}"></i> <span>${escapeHtml(message)}</span>`;
         container.appendChild(toast);
         
         if (window.lucide) window.lucide.createIcons();

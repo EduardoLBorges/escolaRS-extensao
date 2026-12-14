@@ -91,7 +91,7 @@ function captureOidcInfo() {
               chrome.storage.local.get('escolaRsRefreshToken', (res) => {
                 if (res.escolaRsRefreshToken !== parsed.refresh_token) {
                   chrome.storage.local.set({ escolaRsRefreshToken: parsed.refresh_token }, () => {
-                    console.log('[EscolaRS Extensão] Refresh token capturado automaticamente do storage key:', key);
+                    console.log('[EscolaRS Extensão] Refresh token atualizado no armazenamento.');
                   });
                 }
               });

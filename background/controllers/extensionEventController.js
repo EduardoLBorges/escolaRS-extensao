@@ -66,6 +66,12 @@
           AuthManager.invalidate();
         }
         if (changes.nrDoc && !changes.nrDoc.newValue) lastDocumentNumber = null;
+        // Troca de professor no mesmo navegador: não manter cache de alunos
+        // do usuário anterior.
+        if (changes.nrDoc?.oldValue && changes.nrDoc?.newValue
+            && changes.nrDoc.oldValue !== changes.nrDoc.newValue) {
+          DashboardCacheRepository.clear();
+        }
       });
 
       chrome.action.onClicked.addListener(async () => {
