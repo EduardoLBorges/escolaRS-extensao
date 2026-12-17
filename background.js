@@ -1,5 +1,6 @@
 importScripts(
   'auth/authStorage.js',
+  'auth/authStatus.js',
   'auth/authManager.js',
   'api/escolaRS.js',
   'utils/aluno.js',

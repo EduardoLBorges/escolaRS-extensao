@@ -43,15 +43,23 @@
     });
   }
 
-  async function openDashboard() {
-    const dashboardUrl = chrome.runtime.getURL('ui/dashboard/dashboard.html');
-    const tabs = await chrome.tabs.query({ url: dashboardUrl });
+  async function openExtensionPage(path) {
+    const pageUrl = chrome.runtime.getURL(path);
+    const tabs = await chrome.tabs.query({ url: pageUrl });
     if (tabs.length) {
       await chrome.tabs.update(tabs[0].id, { active: true });
       await chrome.windows.update(tabs[0].windowId, { focused: true });
       return;
     }
-    await chrome.tabs.create({ url: dashboardUrl });
+    await chrome.tabs.create({ url: pageUrl });
+  }
+
+  function openDashboard() {
+    return openExtensionPage('ui/dashboard/dashboard.html');
+  }
+
+  function openConnectionPage() {
+    return openExtensionPage('ui/conexao/conexao.html');
   }
 
   self.ExtensionEventController = Object.freeze({
@@ -94,6 +102,15 @@
 
       chrome.action.onClicked.addListener(async () => {
         try {
+          // Primeira abertura: sem access token válido e sem refresh
+          // guardado, não há sessão para aproveitar. Em vez do popup
+          // cego de login, abre a tela de conexão, que orienta o login
+          // no portal e espera a captura sem desistir por timeout.
+          const status = await AuthenticationService.getStatus();
+          if (AuthStatus.shouldOpenConnection(status)) {
+            await openConnectionPage();
+            return;
+          }
           await AuthenticationService.ensureAuthenticated();
           await openDashboard();
         } catch (error) {
