@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Conectar ao EscolaRS - EscolaRS Export</title>
+  <link rel="stylesheet" href="conexao.css">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+</head>
+
+<body>
+  <main class="conexao-container">
+    <section class="conexao-card" aria-labelledby="conexao-titulo">
+      <div class="conexao-icone" aria-hidden="true">
+        <i data-lucide="plug-zap"></i>
+      </div>
+      <h1 id="conexao-titulo">Conectar ao EscolaRS</h1>
+      <p class="conexao-texto">
+        Na primeira abertura, a extensão ainda não tem uma sessão guardada.
+        Entre no portal EscolaRS uma vez, com seu login de professor, e esta
+        página detecta a conexão sozinha e abre o dashboard.
+      </p>
+      <p class="conexao-texto">
+        Se o portal já estiver aberto em outra aba, o botão abaixo volta para
+        ela e recarrega a página, para a extensão conseguir capturar a sessão
+        que já existe.
+      </p>
+
+      <div id="conexao-status" class="conexao-status" role="status" aria-live="polite">
+        <span class="conexao-status-ponto" aria-hidden="true"></span>
+        <span id="conexao-status-texto">Verificando a conexão...</span>
+      </div>
+
+      <div class="conexao-acoes">
+        <button id="btn-abrir-portal" class="btn-primario" type="button">
+          <i data-lucide="external-link"></i> Abrir portal EscolaRS
+        </button>
+        <button id="btn-abrir-dashboard" class="btn-secundario" type="button" hidden>
+          <i data-lucide="layout-dashboard"></i> Abrir dashboard
+        </button>
+      </div>
+
+      <p class="conexao-nota">
+        A extensão não pede nem guarda sua senha. Ela aproveita a sessão do
+        portal neste navegador e guarda os dados só neste computador.
+      </p>
+    </section>
+  </main>
+
+  <script src="../libs/lucide.min.js"></script>
+  <script src="conexao.js"></script>
+</body>
+
+</html>

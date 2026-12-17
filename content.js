@@ -32,11 +32,16 @@ function sendCapture() {
   lastSentCapture = signature;
   try {
     chrome.runtime.sendMessage({ action: 'captureAuthentication', ...capture }, () => {
-      // Sem service worker disponível, a próxima navegação recaptura.
-      void chrome.runtime.lastError;
+      if (chrome.runtime.lastError) {
+        // Sem service worker disponível, libera a assinatura para a
+        // próxima recaptura (foco, pageshow, navegação) tentar de novo
+        // em vez de ser descartada como duplicada.
+        if (lastSentCapture === signature) lastSentCapture = '';
+      }
     });
   } catch (e) {
     // Contexto da extensão invalidado (ex.: extensão recarregada).
+    if (lastSentCapture === signature) lastSentCapture = '';
   }
 }
 
@@ -154,16 +159,21 @@ function captureOidcInfo() {
   }
 }
 
-// Executa a captura na inicialização e após breve intervalo (garante carregamento de IndexedDB)
-captureOidcInfo();
-captureIndexedDbInfo();
-setTimeout(() => {
+function captureAll() {
   captureOidcInfo();
   captureIndexedDbInfo();
-}, 1500);
+}
+
+// Executa a captura na inicialização e após breve intervalo (garante carregamento de IndexedDB)
+captureAll();
+setTimeout(captureAll, 1500);
 
 // Ouve qualquer alteração feita no storage pelo front-end do portal
-window.addEventListener('storage', () => {
-  captureOidcInfo();
-  captureIndexedDbInfo();
-});
+window.addEventListener('storage', captureAll);
+
+// Recaptura ao voltar para a aba (pageshow cobre o retorno pelo
+// histórico/bfcache; focus cobre a troca de aba): na primeira
+// abertura, o professor pode logar, trocar de aba e voltar sem que
+// haja nova navegação nem evento de storage.
+window.addEventListener('pageshow', captureAll);
+window.addEventListener('focus', captureAll);

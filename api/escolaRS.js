@@ -273,20 +273,13 @@ async function trySilentTokenRefresh(staleToken = null) {
         {
           const curToken = await AuthStorage.getAccessToken();
           const curDoc = await AuthStorage.getDocumentNumber();
-          if (curToken && curToken !== staleToken) {
-            // Se já temos ambos token e nrDoc, conclui imediatamente
-            if (curDoc) {
-              finishSuccess(curToken);
-              return;
-            }
-
-            // Se temos apenas o token, aguarda até 2s para o nrDoc ser persistido pelo content.js/webRequest
-            setTimeout(async () => {
-              const t = await AuthStorage.getAccessToken();
-              if (t && t !== staleToken) {
-                finishSuccess(t);
-              }
-            }, 2000);
+          // Só conclui com token novo E documento: concluir só com o
+          // token era a corrida da primeira abertura, em que o
+          // dashboard abria sem nrDoc e a autenticação falhava. Se o
+          // documento ainda não chegou, segue aguardando a próxima
+          // mudança no storage (ou o timeout/ fechamento do popup).
+          if (curToken && curToken !== staleToken && curDoc) {
+            finishSuccess(curToken);
           }
         }
       };

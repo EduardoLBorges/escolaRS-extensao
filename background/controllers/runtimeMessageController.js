@@ -30,6 +30,18 @@
       return { success: true };
     },
 
+    // Status para a tela de conexão da primeira abertura: só
+    // booleanos e estado textual, nunca o token.
+    async getAuthStatus() {
+      const status = await AuthenticationService.getStatus();
+      return { success: true, status };
+    },
+
+    async openPortalForConnection() {
+      const result = await AuthenticationService.openPortalForConnection();
+      return { success: true, ...result };
+    },
+
     async requestTokenRefresh(request) {
       const token = await AuthenticationService.refresh(request.staleToken || null);
       return { success: true, token };
@@ -75,6 +87,8 @@
 
   function resolveHandler(action) {
     if (action === 'captureAuthentication') return handlers.captureAuthentication;
+    if (action === 'getAuthStatus') return handlers.getAuthStatus;
+    if (action === 'openPortalForConnection') return handlers.openPortalForConnection;
     if (action === 'requestTokenRefresh') return handlers.requestTokenRefresh;
     if (action === 'getStudentPhoto') return handlers.getStudentPhoto;
     if (action === 'getDashboardData' || action === 'refreshDashboardData') {
