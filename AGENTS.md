@@ -2,11 +2,11 @@
 
 ## Project Structure & Module Organization
 
-This repository is a Chrome Manifest V3 extension with no compilation step. `manifest.json` declares permissions, entry points, and accessible resources. `background.js` and `background/` contain the service worker and its controllers, services, and repositories; `content.js` reads portal context; `auth/` and `api/` manage authentication and EscolaRS requests. Business logic lives in `services/` and `utils/`. The user interfaces are grouped under `ui/dashboard/`, `ui/chamada/`, `ui/avaliacoes/`, and `ui/omr/`; OMR image processing runs in `ui/omr/omr-worker.js`. Shared libraries and icons are in `libs/`, `ui/libs/`, and `images/`. Technical behavior is documented in `DOCUMENTACAO.md`.
+This repository is a Chrome Manifest V3 extension with no compilation step. `manifest.json` declares permissions, entry points, and accessible resources. `background.js` and `background/` contain the service worker and its controllers, services, and repositories; `content.js` reads portal context; `auth/` and `api/` manage authentication and EscolaRS requests. Business logic lives in `services/` and `utils/`. This release branch contains only the dashboard interface under `ui/dashboard/`. Shared libraries and icons are in `libs/`, `ui/libs/`, and `images/`. Technical behavior is documented in `DOCUMENTACAO.md`.
 
 ## Build, Test, and Development
 
-There is no package manager, build script, or automated test suite configured. To develop, open `chrome://extensions`, enable Developer mode, select **Load unpacked**, and choose the repository root. After edits, use the extension’s **Reload** control; inspect extension and service worker errors in Chrome’s extension details and developer tools. Exercise the affected workflow in the EscolaRS portal with an authorized account. Keep `manifest.json` paths in sync when adding extension pages, workers, or resources.
+There is no package manager or build script; local tests in `tests/` run with the Node test runner (`node --test tests/*.test.js`). To develop, open `chrome://extensions`, enable Developer mode, select **Load unpacked**, and choose the repository root. After edits, use the extension’s **Reload** control; inspect extension and service worker errors in Chrome’s extension details and developer tools. Exercise the affected workflow in the EscolaRS portal with an authorized account. Keep `manifest.json` paths in sync when adding extension pages, workers, or resources.
 
 ## Coding Style & Naming
 
@@ -14,7 +14,7 @@ Use the existing vanilla JavaScript, HTML, and CSS conventions; there is no form
 
 ## Testing Guidelines
 
-No test framework or coverage requirement is configured. Verify changes manually in Chrome, checking the relevant screen, background service worker, and portal interactions. For API or grade changes, verify representative valid, empty, and error cases where applicable. Do not use real student data in screenshots or documentation.
+Run `node --test tests/*.test.js` and verify changes manually in Chrome, checking the relevant screen, background service worker, and portal interactions. For API or grade changes, verify representative valid, empty, and error cases where applicable. Do not use real student data in screenshots or documentation.
 
 ## Commits and Pull Requests
 

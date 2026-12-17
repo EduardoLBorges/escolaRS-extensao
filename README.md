@@ -4,7 +4,9 @@ Extensão para Google Chrome que permite **visualizar, filtrar, analisar e expor
 
 A ferramenta foi criada para **facilitar o trabalho de professores**, permitindo analisar rapidamente o desempenho das turmas e exportar dados organizados em planilhas.
 
-**Versão atual: 0.5.3**
+**Versão atual: 0.6.0**
+
+> Esta é a versão **release**, limitada ao dashboard de notas com edição de notas. Ela não inclui registro de chamadas, lançamento de avaliações por instrumento nem leitura óptica de gabaritos.
 
 ---
 
@@ -53,7 +55,7 @@ Os filtros funcionam em tempo real, facilitando a navegação em turmas grandes.
 
 ## Edição de Notas
 
-Ative **Editar** no menu do dashboard e clique em uma nota no período para alterá-la pelo tooltip. Notas regulares e de ER podem ser editadas; deixe o campo vazio para limpar a nota. Use **Salvar alterações** para enviar as mudanças ao EscolaRS.
+Ative **Editar** no menu do dashboard e clique em uma nota no período para alterá-la pelo tooltip. Notas regulares e de ER podem ser editadas; deixe o campo vazio para limpar a nota. Use **Salvar alterações** para enviar as mudanças ao EscolaRS. Alterações ainda não sincronizadas ficam guardadas como rascunho local mínimo e são restauradas como pendentes ao recarregar a página, até a gravação ser confirmada.
 
 ---
 
@@ -115,15 +117,17 @@ Características da exportação:
 # Estrutura do Projeto
 
 ```
-
 escolaRS-extensao/
-├── manifest.json        # Configuração da extensão (Manifest V3)
-├── background.js        # Service Worker (autenticação e comunicação com API)
-├── dashboard.html       # Interface principal do dashboard
-├── dashboard.js         # Lógica da aplicação e filtros
-├── xlsx.mini.min.js     # Biblioteca para exportação XLSX
-└── images/icons/               # Ícones da extensão
-
+├── manifest.json              # Configuração da extensão (Manifest V3)
+├── background.js              # Service Worker (autenticação e dashboard)
+├── content.js                 # Captura da sessão no portal EscolaRS
+├── api/                       # Cliente HTTP da API do EscolaRS
+├── auth/                      # Autenticação e armazenamento seguro
+├── services/                  # Dashboard e exportação XLSX
+├── ui/dashboard/              # Interface do dashboard de notas
+├── utils/                     # Regras de notas, filtros e rascunho de edição
+├── libs/                      # Chart.js e SheetJS compacto
+└── images/icons/              # Ícones da extensão
 ```
 
 ---
@@ -216,7 +220,6 @@ Os dados serão atualizados automaticamente.
 
 Possíveis melhorias:
 
-- gráficos de desempenho das turmas
 - estatísticas de aprovação
 - comparação entre turmas
 - exportação em PDF

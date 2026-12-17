@@ -1,6 +1,6 @@
 # Documentação Técnica e Conceitual — Extensão EscolaRS
 
-> **Versão da Extensão:** 0.5.3  
+> **Versão da Extensão:** 0.6.0 (release limitada ao dashboard de notas, com edição de notas)
 > **Plataforma:** Google Chrome (Manifest V3)  
 > **Público-Alvo:** Professores da rede pública estadual do Rio Grande do Sul (SEDUC-RS / PROCERGS)  
 > **Repositório:** [https://github.com/EduardoLBorges/escolaRS-extensao](https://github.com/EduardoLBorges/escolaRS-extensao)
@@ -11,19 +11,16 @@
 
 O **EscolaRS** é o sistema oficial de gestão escolar do Estado do Rio Grande do Sul, desenvolvido pela **PROCERGS** (Companhia de Processamento de Dados do Estado do Rio Grande do Sul) para a **SEDUC-RS** (Secretaria da Educação).
 
-Embora o portal web oficial (`professor.escola.rs.gov.br`) permita o lançamento de notas, faltas e avaliações, ele impõe diversos desafios à rotina docente:
+Embora o portal web oficial (`professor.escola.rs.gov.br`) permita o lançamento de notas, ele impõe diversos desafios à rotina docente:
 1. **Ausência de visão holística:** O professor precisa abrir disciplina por disciplina e turma por turma, sem uma visão panorâmica do rendimento dos estudantes.
 2. **Cálculos manuais:** A conferência de médias trimestrais/semestrais e cálculo de notas mínimas para aprovação no fechamento do ano exigem esforço repetitivo.
 3. **Exportação limitada:** Dificuldade para extrair relatórios estruturados para análise pedagógica em planilhas eletrônicas.
-4. **Lentidão em tarefas operacionais:** Registro diário de chamadas, controle de horários, correção de avaliações objetivas e lançamento de notas instrumento por instrumento tornam-se morosos quando feitos aluno por aluno.
 
 ### Objetivo do Projeto
 A **Extensão EscolaRS** opera como uma camada de aprimoramento e produtividade (Power-Tool) integrada ao navegador Google Chrome. Ela consome diretamente a API REST interna da PROCERGS, oferecendo:
 - Um **Dashboard Analítico** com médias ponderadas, alertas pedagógicos e gráficos de desempenho;
 - Uma **Linguagem de Consulta (DSL de Filtros)** para encontrar alunos sob quaisquer critérios pedagógicos;
-- Um sistema completo de **Diário de Classe Eletrônico** com calendário, grade de horários, sábados letivos, alunos infrequentes e planos de aula;
-- **Lançamento de Avaliações em Massa**, tanto por planilha Excel (.xlsx com IDs automáticos) quanto por DataGrid nativo;
-- Um módulo de **Leitura Óptica de Gabaritos (OMR)** capaz de gerar folhas de resposta e corrigir provas fotografadas pelo celular em segundos com processamento de imagem em Web Worker.
+- **Edição de notas de período** com rascunho local persistido até a confirmação da gravação.
 
 ---
 
@@ -54,19 +51,13 @@ flowchart TB
 
     subgraph Storage["Persistência do Navegador (chrome.storage.local)"]
         TOKENS["escolaRsToken / escolaRsRefreshToken / nrDoc"]
-        CACHE["dashboardCache / configs / gabaritos"]
+        CACHE["dashboardCache / rascunho de notas"]
     end
 
     subgraph UI["Interfaces da Extensão (HTML5 / ES6 Modules / CSS)"]
         DASHBOARD["ui/dashboard (Dashboard de Notas)"]
-        CHAMADA["ui/chamada (Diário de Classe & Horários)"]
-        AVALIACOES["ui/avaliacoes (Lançamento em Massa)"]
-        OMR["ui/omr (Gerador e Leitor de Gabaritos)"]
     end
 
-    subgraph Worker["Web Worker (ui/omr/omr-worker.js)"]
-        OMR_ENGINE["Visão Computacional: Otsu, QR Fiducials, Dewarping, OMR"]
-    end
 
     subgraph ProcergsAPI["API REST PROCERGS & SOE Auth"]
         API_PROCERGS["secweb.procergs.com.br/ise-escolars-professor/rest/professor"]
@@ -94,21 +85,20 @@ flowchart TB
     UI <--> TOKENS
     UI <--> CACHE
     UI -->|fetchEscolaRS via AuthManager| API_PROCERGS
-    OMR <--> Worker
 ```
 
 ### Componentes Principais
 
 | Componente | Arquivo Principal | Responsabilidade |
 | :--- | :--- | :--- |
-| **Manifest V3** | `manifest.json` | Metadados, permissões (`storage`, `webRequest`, `notifications`), endpoints autorizados e recursos acessíveis. |
+| **Manifest V3** | `manifest.json` | Metadados, permissões (`storage`, `tabs`, `notifications`, `webRequest`) e host permissions do portal/API. |
 | **Service Worker** | `background.js`, `background/` | Inicializa os módulos de background; controladores conectam eventos do Chrome e mensagens, o serviço valida a sessão e o repositório persiste o cache do dashboard. |
-| **Content Script** | `content.js` | Executa no contexto do portal EscolaRS para ler silenciosamente tokens OIDC e o `nrDoc` do banco IndexedDB `ise_professor`. |
+| **Content Script** | `content.js` | Executa no contexto do portal EscolaRS para ler silenciosamente tokens OIDC e o `nrDoc` do banco IndexedDB `ise_professor` e enviá-los ao service worker via mensagem; não grava tokens por conta própria. |
+| **Auth Storage** | `auth/authStorage.js` | Decide o armazenamento da autenticação: access token em `chrome.storage.session`, refresh token criptografado com AES-GCM e chave não exportável no IndexedDB da extensão, migração do formato antigo e limpeza na troca de professor/logout. |
 | **Auth Manager** | `auth/authManager.js` | Singleton responsável por fornecer tokens válidos, verificar expiração de JWT e orquestrar renovação silenciosa ou interativa. |
 | **API Client** | `api/escolaRS.js` | Cliente HTTP centralizado para a API Procergs com controle de concorrência, retries e timeouts via `AbortController`. |
-| **Serviços** | `services/*.js` | Lógica de negócio do dashboard, exportação para Excel e gestão de avaliações, separada da interface. |
+| **Serviços** | `services/*.js` | Lógica de negócio do dashboard e exportação para Excel, separada da interface. |
 | **Filtro Parser** | `utils/filtroParser.js` | Motor léxico e sintático da DSL de busca combinada (notas, recuperações, projeções, regex, etc.). |
-| **Motor OMR** | `ui/omr/omr-worker.js` | Web Worker dedicado para detecção de marcadores fiduciais, correção de perspectiva e leitura de bolhas. |
 
 ---
 
@@ -119,14 +109,18 @@ A extensão funciona de forma **completamente transparente** para o professor: n
 ### 3.1. Fontes de Captura de Credenciais
 
 1. **Interceptação de Headers (`chrome.webRequest`):**  
-   O service worker monitora requisições feitas pelo navegador para domínios `*.procergs.com.br` e `professor.escola.rs.gov.br`.  
-   - Ao detectar o header `Authorization: Bearer <JWT>`, extrai o token e atualiza o storage.
-   - Ao detectar chamadas à rota `listarEscolasDoProfessorEChamadas/<nrDoc>`, captura o número de documento (`nrDoc` / CPF) do professor.
+   O service worker monitora requisições para `*.procergs.com.br` e `professor.escola.rs.gov.br` (não monitora o host de autenticação `www.soe.rs.gov.br`).
+   - Ao detectar o header `Authorization: Bearer <JWT>`, extrai o token e o registra via `AuthStorage` (sessão, não disco).
+   - Ao detectar chamadas à rota `listarEscolasDoProfessorEChamadas/<nrDoc>`, captura o número de documento (`nrDoc` / CPF) do professor. Token e documento da mesma requisição são registrados juntos.
 
 2. **Inspeção de Storage do Portal (`content.js`):**  
    Quando o professor navega pelo portal, o content script varre:
    - `localStorage` e `sessionStorage`: Procura chaves do cliente OIDC (`refresh_token`, `access_token`, `id_token` e perfil do usuário).
    - `indexedDB` (`ise_professor` → object store `usuario`): Recupera o registro persistido do usuário autenticado para obter seu `nrDoc`.
+
+O content script não grava tokens diretamente: ele agrupa capturas próximas e as envia ao service worker pela ação `captureAuthentication`, aceita apenas do frame principal nas origens oficiais do portal/SOE. Isso é necessário porque `chrome.storage.session` é restrito a contextos confiáveis e o IndexedDB acessível ao content script pertence à origem do portal, não à da extensão.
+
+O login OIDC em si ocorre no portal/SOE (Authorization Code com PKCE, conforme HAR de 28/11/2026). A extensão não envia credenciais nem processa o callback OIDC; ela lê tokens disponíveis no storage do portal e captura o Bearer nas chamadas compatíveis. O refresh silencioso da extensão usa `grant_type=refresh_token`; se falhar, abre o portal para o usuário autenticar novamente.
 
 ### 3.2. Ciclo de Vida do Token (`AuthManager`)
 
@@ -169,6 +163,19 @@ sequenceDiagram
 - **Margem de Segurança:** Tokens JWT são considerados expirados 30 segundos antes do timestamp `exp` real, prevenindo requisições rejeitadas no trânsito.
 - **Singleton de Refresh:** Se múltiplas requisições assíncronas detectarem expiração simultaneamente, todas aguardam a mesma `_refreshPromise`, evitando rajadas de requisições à SOE.
 
+### 3.3. Armazenamento de Autenticação (pacote v2)
+
+| Dado | Onde fica | Observações |
+| :--- | :--- | :--- |
+| Access token | `chrome.storage.session` | Some ao fechar o navegador. Sem `storage.session` (Chrome antigo), fica só em memória no contexto atual; nunca é gravado em `chrome.storage.local`. |
+| Refresh token | `chrome.storage.local`, criptografado | AES-GCM via WebCrypto, chave de 256 bits **não exportável** guardada no IndexedDB da origem da extensão (`escolaRS-auth-v2`). Nunca é gravado em texto puro: se a criptografia falhar, o refresh é descartado e o fluxo degrada para novo login no portal. |
+| `client_id` e `nrDoc` | `chrome.storage.local` | Identificadores não secretos. |
+
+- **Migração:** instalações antigas são migradas na subida do service worker e na primeira leitura: o access token sai de `storage.local` para a sessão e o refresh token em texto puro é criptografado e apagado.
+- **Expiração do refresh guardado:** no máximo **30 dias** desde que foi guardado (`REFRESH_TOKEN_MAX_AGE_MS` em `auth/authStorage.js`); cada rotação bem-sucedida renova o carimbo. Vencido o prazo, a autenticação persistida é removida e o próximo uso pede login no portal.
+- **Troca de professor e logout:** quando o `nrDoc` muda, access token, refresh token, `client_id` e cache do dashboard do professor anterior são limpos antes de guardar os dados novos. Se o documento for removido (logout detectável), a limpeza inclui o próprio `nrDoc`.
+- **Limitação honesta da criptografia:** ela protege contra a leitura direta dos arquivos do perfil do Chrome (cópia da pasta, backup, outro programa lendo o disco). Ela **não** protege contra código malicioso executando dentro da própria extensão ou contra alguém usando o navegador já aberto e autenticado — nesses casos, a chave pode ser usada para descriptografar, ainda que não possa ser exportada.
+
 ---
 
 ## 4. Integração com a API do EscolaRS
@@ -181,45 +188,32 @@ Todos os caminhos são relativos à base acima.
 
 | Método | Caminho | Parâmetros | Uso |
 | :---: | :--- | :--- | :--- |
-| `GET` | `/listarEscolasDoProfessorEChamadas/{nrDoc}` | Documento do professor | Carrega escolas, turmas, disciplinas e chamadas. |
+| `GET` | `/listarEscolasDoProfessorEChamadas/{nrDoc}` | Documento do professor | Carrega escolas, turmas e disciplinas do professor. |
 | `GET` | `/listarAulasDaTurmaComResultado/{turmaId}/{discId}/{idRecHumano}/false` | Turma, disciplina e recurso humano | Carrega alunos, aulas, períodos e resultados. |
 | `GET` | `/buscarFotoDoAluno/{matricula}/{idTurma}` | Matrícula e turma | Carrega dados e foto do estudante. |
-| `GET` | `/listarAvaliacoesTurma/{turmaId}/{discId}/{profId}` | Turma, disciplina e professor/recurso humano | Lista períodos e instrumentos de avaliação. |
-| `GET` | `/gerarXls/{turmaId}/{discId}/{idRecHumano}/{periodoId}` | Turma, disciplina, recurso humano e período | Obtém a planilha de avaliações. |
+| `GET` | `/listarAvaliacoesTurma/{turmaId}/{discId}/{profId}` | Turma, disciplina e professor/recurso humano | Fallback do dashboard para resolver o ID do período na pré-visualização oficial. |
 | `GET` | `/v2/calcularAproveitamentos/professor/{idRecHumano}/turma/{turmaId}/disciplina/{discId}/periodo/{periodoId}/area/false` | Professor, turma, disciplina e período | Calcula aproveitamentos. O cliente consome `calculosAproveitamentos`, incluindo soma, média e IDs de aluno. |
-| `POST` | `/chamada` | Objeto JSON | Cria ou atualiza frequência e conteúdo da aula. |
-| `POST` | `/registrarResultadoInstrumentoLista` | Array JSON | Grava resultados de instrumentos, em lotes de até 20 itens. |
-| `POST` | `/gravarResultadoPeriodoEmLista` | Array JSON | Grava resultados de período. |
+| `POST` | `/gravarResultadoPeriodoEmLista/turma/{idTurma}/disciplina/{idDisciplina}/rh/{idProfessor}/periodo/{idPeriodo}` | Array JSON | Grava resultados de período. |
 
 ### Estruturas GET observadas
 
 As estruturas abaixo foram observadas nos exemplos de `amostras/` e nos campos consumidos pelo cliente.
 
-- `/listarEscolasDoProfessorEChamadas`: objeto do professor com `nome`, `idRecHumano`, `escolas` e `avaliacoesProximas`. Escolas contêm turmas, disciplinas e chamadas.
-- `/listarAulasDaTurmaComResultado`: objeto com `alunos`, `aulas`, `conceitos`, `periodos`, `periodoAtual` e `mascaraNota`. Alunos incluem `matricula`, `idTurma`, `situacao` e `listaResultados`; aulas incluem data, IDs, quantidade de períodos e conteúdo; períodos incluem ID, descrição e datas.
-- `/listarAvaliacoesTurma`: array de períodos com `id`, `descricao` e `instrumentos`. Instrumentos incluem ID, nome, período, data de aplicação e metadados de cópias.
+- `/listarEscolasDoProfessorEChamadas`: objeto do professor com `nome`, `idRecHumano`, `escolas` e `avaliacoesProximas`. Escolas contêm turmas e disciplinas.
+- `/listarAulasDaTurmaComResultado`: objeto com `alunos`, `aulas`, `conceitos`, `periodos`, `periodoAtual` e `mascaraNota`. Alunos incluem `matricula`, `idTurma`, `situacao` e `listaResultados`; períodos incluem ID, descrição e datas.
+- `/listarAvaliacoesTurma`: array de períodos com `id` e `descricao`; nesta release, o dashboard usa apenas esses campos como fallback para identificar o período.
 - `/buscarFotoDoAluno`: objeto do aluno com dados cadastrais, situação e `fotoBase64`.
 
-`/gerarXls` e `/v2/calcularAproveitamentos/...` não têm amostras próprias. Para esses endpoints, os campos citados descrevem somente o consumo observado no código.
+`/v2/calcularAproveitamentos/...` não tem amostra própria; os campos citados descrevem somente o consumo observado no código.
 
 ### Payloads POST
 
-#### `/chamada`
-
-Objeto com `idTurma`, `idDisciplina`, `idRecHumano`, `idCalenEstab`, `idCurso`, `idSerie`, `data` (`YYYY-MM-DD`), `qtPeriodos`, `registroConteudo`, `alunoFaltas`, `dataVersao`, `alunoAusenteFisicamente`, `ctrDthInc` e `ctrDthAtu`. Em atualização, inclui `idPeriodoAulaData`. Cada item de `alunoFaltas` contém `matricula` e `ausenciaFisica`; pode incluir `faltas` (array de períodos) e `faltasJustificadas` (objeto com período como chave e boolean como valor). `ctrDthInc` e `ctrDthAtu` aparecem no formato `DD/MM/YYYY HH:mm`. O cliente pode enviar `idCalenEstab: 0` quando não dispõe do identificador e envia `alunoAusenteFisicamente` como array vazio.
-
-#### `/registrarResultadoInstrumentoLista`
-
-Array de itens enviado em lotes de até 20. O fluxo de planilha monta cada item com `idInstrumento`, `idAluno`, `dsAproveitamento` (número) e `dataRealizacao` (data). A captura de requisição contém também `idResultadoInstrumento`, identificador de um resultado existente. O endpoint de consulta `/listarResultadosInstrumento` retorna 404; o fluxo atual não consulta resultados anteriores antes do envio.
-
 #### `/gravarResultadoPeriodoEmLista`
 
-Array de itens com `idAluno`, `idTurma`, `idDisciplina`, `idProfessor`, `idPeriodo`, `idArea`, `aproveitamento` (string ou `null`), `tpExpRes` e `area` (boolean). Para períodos de recuperação (ER), o dashboard também exige `idAproveitAval` e `idResultadoPeriodo`; quando disponíveis, esses campos são enviados para os demais períodos.
+Array de itens com `idAluno`, `idTurma`, `idDisciplina`, `idProfessor`, `idPeriodo`, `aproveitamento` (string ou `null`), `tpExpRes` e `area` (boolean). `idArea` é opcional e só deve ser enviado quando vier preenchido no resultado do aluno. A chamada usa a rota `/gravarResultadoPeriodoEmLista/turma/{idTurma}/disciplina/{idDisciplina}/rh/{idProfessor}/periodo/{idPeriodo}`; todos os itens enviados em lote compartilham esses identificadores de rota. `idAproveitAval` e `idResultadoPeriodo` também são incluídos por aluno quando existem no resultado, inclusive em períodos regulares.
 
 ### Respostas POST observadas
 
-- `/chamada`: objeto do registro gravado com `nrAulasDadas` e `respostaTransacao`. A amostra apresenta `respostaTransacao.falhou: false` e `codStatusHttp: 0`. `alunoFaltas` na resposta lista os alunos com faltas.
-- `/registrarResultadoInstrumentoLista`: objeto com `falhou`, `mensagem` e `codStatusHttp`. A amostra indica sucesso com `falhou: false`.
 - `/gravarResultadoPeriodoEmLista`: array de objetos com `falhou`, `mensagem`, `obj` e `codStatusHttp`. `obj` representa o resultado retornado pelo servidor e pode diferir do payload enviado.
 
 As amostras disponíveis representam respostas de sucesso. A integração deve verificar o status HTTP e, quando presente, o campo `falhou`. O cliente da extensão lança erro em respostas HTTP não exitosas e inclui o corpo de erro na mensagem.
@@ -228,7 +222,7 @@ As amostras disponíveis representam respostas de sucesso. A integração deve v
 
 O Service Worker pode renovar a sessão em `POST https://www.soe.rs.gov.br/soeauth/connect/token`. O corpo usa `application/x-www-form-urlencoded` com `grant_type=refresh_token`, `refresh_token` e `client_id`. A resposta esperada contém `access_token` e `token_type`, podendo incluir um novo `refresh_token`.
 
-`fetchEscolaRS` usa `GET` por padrão, serializa corpos JSON, aplica timeout de 30 segundos e realiza até duas tentativas. Em `401` ou `403`, delega a renovação ao `AuthManager` e repete a chamada com o token atualizado. Timeout e respostas HTTP não exitosas geram erro; o corpo de erro é incluído na mensagem.
+`fetchEscolaRS` só aceita rotas relativas de uma allowlist (`ALLOWED_ENDPOINT_PATTERNS` em `api/escolaRS.js`): URL absoluta, traversal (`../`), query/fragmento e rotas desconhecidas são rejeitados antes de obter o token. `fetchEscolaRS` usa `GET` por padrão, serializa corpos JSON, aplica timeout de 30 segundos e realiza até duas tentativas. Em `401` ou `403`, delega a renovação ao `AuthManager` e repete a chamada com o token atualizado. Timeout e respostas HTTP não exitosas geram erro; o corpo de erro é incluído na mensagem.
 
 ---
 
@@ -302,53 +296,14 @@ flowchart LR
 
 ## 7. Módulos da Interface do Usuário
 
-A extensão disponibiliza quatro grandes módulos integrados em uma navegação lateral suspensa (*Drawer Menu*):
+Esta release disponibiliza somente o dashboard de notas:
 
-### 7.1. Dashboard de Notas (`ui/dashboard/`)
+### Dashboard de Notas (`ui/dashboard/`)
 - **Organização Hierárquica:** Agrupamento por Escola $\rightarrow$ Turma $\rightarrow$ Disciplina.
 - **Estatísticas em Tempo Real:** Total de alunos ativos, turmas, média geral, percentual de aprovados e gráficos comparativos gerados com Chart.js.
-- **Edição Direta de Resultados de Período:** Modo "Editar" onde o professor clica diretamente sobre a nota no período, altera o valor pelo tooltip e grava todas as mudanças pendentes em lote via `gravarResultadoPeriodoEmLista`.
+- **Edição Direta de Resultados de Período:** Modo "Editar" onde o professor clica diretamente sobre a nota no período, altera o valor pelo tooltip e grava todas as mudanças pendentes em lote via `gravarResultadoPeriodoEmLista`. Alterações ainda não sincronizadas ficam salvas como rascunho local mínimo (identificadores e valores, sem nome/foto) em `chrome.storage.local`, são restauradas ao recarregar a página com marca visual de pendência e o aviso de alterações não salvas, e só saem do rascunho quando a API confirma a gravação; itens com erro continuam pendentes. O rascunho é descartado ao voltar ao valor original, na troca de professor/logout e quando não corresponde mais aos dados atuais (órfão ou conflito com valor oficial alterado por fora).
 - **Pré-visualização Oficial:** Consulta à API de cálculo de aproveitamentos da Procergs para conferir a consolidação antes do envio oficial.
 - **Exportação XLSX:** Gera arquivo Excel completo contendo uma aba por turma com formatação condicional brasileira.
-- **Backup e Restauração:** Exporta e importa arquivos `.json` com configurações de grade, horários e preferências locais.
-
-### 7.2. Diário de Classe e Registro de Chamadas (`ui/chamada/`)
-- **Calendário Dinâmico:** Visualização mensal e seleção de semana completa com contagem de aulas.
-- **Lançamento de Frequência:** Registro rápido de faltas e presenças sincronizado com `POST /chamada`.
-- **Quadro de Horários da Semana:** Permite configurar a grade horária semanal do professor com suporte a períodos de vigência (permitindo alterações de grade ao longo do ano).
-- **Dias Letivos Customizados:** Suporte à inclusão de sábados letivos (com indicação do dia da semana de referência para montagem dos horários) e remoção de feriados/recessos.
-- **Alunos Infrequentes:** Cadastro de alunos reincidentes em faltas; o sistema pré-marca falta automaticamente para eles nos novos registros de chamada da turma.
-- **Planos de Aula:** Gestão pedagógica de planos de aula por disciplina para agilizar o preenchimento dos conteúdos ministrados.
-
-### 7.3. Gerenciamento de Avaliações em Massa (`ui/avaliacoes/`)
-- **DataGrid Nativo em Abas:** Permite lançar e editar notas diretamente por instrumento avaliativo (trabalhos, provas, seminários) com botão para preencher vazios com zero e salvar em lote.
-- **Fluxo com Planilhas Excel:**
-  1. *Exportação:* A extensão baixa o modelo oficial da Procergs, limpa os alunos inativos, injeta marcadores como `[INST:id]` no cabeçalho e adiciona a matrícula na primeira coluna.
-  2. *Edição:* O professor preenche as notas offline no Excel ou Google Sheets.
-  3. *Importação e Diff:* O arquivo modificado é processado no navegador, validando os IDs e submetendo apenas os dados alterados em lotes de 20 itens via `registrarResultadoInstrumentoLista`.
-
-### 7.4. Módulo OMR — Leitor Óptico de Gabaritos (`ui/omr/`)
-Permite a aplicação e correção automática de folhas de resposta com câmera de celular ou scanner:
-
-#### A) Gerador de Folhas de Resposta (`gerador.js`)
-- Gera a grade em elemento `<canvas>` com opções de 5 a 30 questões, alternativas `A-E`, `A-D`, `A-B`, `V/F` ou `C/E`, em 1 ou 2 colunas.
-- Desenha os **marcadores fiduciais nos 4 cantos** no padrão **QR Code Finder Pattern** (quadrados concêntricos com proporção de varredura `1:1:3:1:1`).
-- Permite download em alta resolução (300 DPI) ou cópia direta da imagem para a área de transferência para colar no final das provas no Word ou Google Docs.
-
-#### B) Web Worker de Processamento de Imagem (`omr-worker.js`)
-Executa o pipeline de visão computacional em uma thread separada para não travar a interface do navegador:
-1. **Conversão para Grayscale:** Transformação ponderada dos canais RGB.
-2. **Binarização Adaptativa (Otsu):** Determinação automática do melhor limiar de preto/branco pela maximização da variância inter-classes.
-3. **Detecção dos Fiduciais:** Varredura horizontal à procura de sequências com proporção `1:1:3:1:1` seguida de verificação cruzada vertical.
-4. **Clustering & Enquadramento:** Agrupamento de candidatos e cálculo dos 4 melhores cantos que formam o quadrilátero de respostas.
-5. **Correção de Perspectiva (Dewarping):** Mapeamento inverso via interpolação bilinear das coordenadas normalizadas $(u, v)$ das bolhas.
-6. **Leitura de Densidade das Bolhas:** Medição da densidade de pixels pretos em cada bolha em comparação com o fundo local para detectar marcações, em branco ou marcações duplas/ambíguas.
-
-#### C) Fluxo de Correção em 4 Passos (`leitor.js`)
-1. **Gabarito:** Seleção da turma/disciplina/instrumento e cadastro das respostas com suporte a **múltiplas formas de prova** (Forma A, Forma B, etc.).
-2. **Upload:** Envio em massa de fotos (JPG, PNG, HEIC) ou arquivo compactado `.zip`.
-3. **Revisão:** Interface com overlay visual sobre a folha, alternância entre foto completa e cartão corrigido, suporte a **calibração manual dos 4 cantos**, identificação automática do aluno da turma e edição manual de bolhas com dúvida.
-4. **Lançamento:** Envio direto de todas as notas calculadas para a API do EscolaRS.
 
 ---
 
@@ -367,11 +322,11 @@ escolaRS-extensao/
 │   └── escolaRS.js            # Cliente HTTP centralizado para a API PROCERGS
 │
 ├── auth/
+│   ├── authStorage.js         # Armazenamento de autenticação (sessão + refresh criptografado)
 │   └── authManager.js         # Gerenciador central de tokens, expiração JWT e refresh
 │
 ├── services/
 │   ├── dashboardService.js    # Orquestração de busca e batch de turmas do dashboard
-│   ├── avaliacoesService.js   # Gestão de exportação/importação de avaliações em XLS
 │   └── exportService.js       # Geração de planilhas consolidadas XLSX do dashboard
 │
 ├── utils/
@@ -379,38 +334,20 @@ escolaRS-extensao/
 │   ├── dom.js                 # Utilitário para criação dinâmica de elementos HTML (createEl)
 │   ├── filtroParser.js        # Analisador léxico e compilador de queries de busca
 │   ├── notas.js               # Regras pedagógicas, pesos trimestrais e cálculo de médias
+│   ├── rascunhosPeriodo.js    # Rascunho local da edição de notas
 │   └── string.js              # Helpers de sanitização de strings e chaves
 │
 ├── libs/
 │   ├── chart.umd.min.js       # Gráficos estatísticos no dashboard (Chart.js)
-│   ├── jszip.min.js           # Descompactação de arquivos ZIP no módulo OMR
-│   ├── xlsx.full.min.js       # Manipulação avançada de planilhas Excel (SheetJS)
 │   └── xlsx.mini.min.js       # Versão compacta da biblioteca SheetJS
 │
 ├── ui/
 │   ├── libs/
 │   │   └── lucide.min.js      # Biblioteca de ícones (Lucide Icons)
-│   ├── dashboard/
-│   │   ├── dashboard.html     # Página do Dashboard de Notas
-│   │   ├── dashboard.css      # Estilização do Dashboard
-│   │   └── dashboard.js       # Lógica de interface, filtros e renderização do Dashboard
-│   ├── chamada/
-│   │   ├── chamada.html       # Página do Diário de Classe e Horários
-│   │   ├── chamada.css        # Estilos do calendário e formulários de chamada
-│   │   └── chamada.js         # Lógica de horários, sábados letivos e frequência
-│   ├── avaliacoes/
-│   │   ├── avaliacoes.html    # Página de Lançamento Direto e Importação em Massa
-│   │   ├── avaliacoes.css     # Estilos da tabela de avaliações
-│   │   └── avaliacoes.js      # Gerenciamento de abas e envio em lote
-│   └── omr/
-│       ├── omr.html           # Interface do leitor e gerador de gabaritos
-│       ├── omr.css            # Estilos dos componentes OMR
-│       ├── omr.js             # Inicialização e comunicação com modal
-│       ├── omr-worker.js      # Web Worker de visão computacional
-│       ├── gerador/
-│       │   └── gerador.js     # Renderização de folhas de resposta no Canvas
-│       └── leitor/
-│           └── leitor.js      # Orquestrador dos 4 passos de correção de provas
+│   └── dashboard/
+│       ├── dashboard.html     # Página do Dashboard de Notas
+│       ├── dashboard.css      # Estilização do Dashboard
+│       └── dashboard.js       # Lógica de interface, filtros e renderização do Dashboard
 │
 └── images/
     ├── dashboard_anonimizado.png
@@ -441,6 +378,7 @@ escolaRS-extensao/
 
 ## 10. Considerações de Privacidade e Segurança de Dados
 
-- **Processamento 100% Local:** A extensão **não possui servidor externo próprio nem telemetria**. Todas as credenciais, dados de alunos, fotos e notas permanecem estritamente no armazenamento local do navegador (`chrome.storage.local`) e trafegam exclusivamente entre o navegador do usuário e os servidores oficiais do Governo do Estado do RS (`*.procergs.com.br` e `*.rs.gov.br`).
+- **Processamento 100% Local:** A extensão **não possui servidor externo próprio nem telemetria**. Credenciais, dados de alunos, fotos e notas permanecem no navegador do usuário — access token só na sessão, refresh token criptografado em repouso (ver seção 3.3) — e trafegam exclusivamente entre o navegador e os servidores oficiais do Governo do Estado do RS (`*.procergs.com.br` e `*.rs.gov.br`).
 - **Anonimização em Demonstrações:** Qualquer documentação ou imagem pública do projeto utiliza dados fictícios ou anonimizados em conformidade com as diretrizes da LGPD (Lei Geral de Proteção de Dados).
 - **Sem Interceptação de Senhas:** A extensão não armazena nem manipula senhas; utiliza estritamente os tokens de sessão já emitidos pelo servidor de identidade do Estado (SOE).
+- **Minimização de exposição:** a extensão não declara `web_accessible_resources`, portanto nenhum site pode carregar suas páginas ou scripts; mensagens internas ao service worker (renovação de token, foto de aluno e dados do dashboard) só são aceitas de páginas da própria extensão, e a captura de autenticação só é aceita do content script no frame principal das origens oficiais do portal/SOE. O cache do dashboard expira em 12 horas e é limpo quando o documento do professor muda, evitando reter dados de alunos entre usuários no mesmo navegador.
