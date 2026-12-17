@@ -2,8 +2,9 @@ let dashboardData = null;
 let ocultarInativosState = localStorage.getItem('escolaRs_ocultarInativos') === 'true';
 let periodoEdicaoAtivo = false;
 const resultadosPeriodoAlterados = new Map();
+const resultadosPeriodoFalhas = new Map();
 const STORAGE_RESULTADOS_PERIODO_PENDENTES = 'escolaRsResultadosPeriodoPendentes';
-let persistenciaResultadosPeriodo = Promise.resolve();
+const STORAGE_DASHBOARD_CACHE = 'dashboardCache';
 
 const SELECTORS = {
   // Containers
@@ -137,89 +138,190 @@ function loadDashboard(forceRefresh = false) {
     await restaurarResultadosPeriodoPendentes();
     fstatInitialized = false;
     renderApp();
+    sincronizarBotaoEdicaoPeriodo();
+    atualizarToastSalvarResultados();
   });
 }
 
-function persistirResultadosPeriodoPendentes() {
-  const pendentes = [...resultadosPeriodoAlterados.values()].map(alteracao => ({
-    idAluno: alteracao.resultado.idAluno ?? alteracao.aluno.matricula ?? alteracao.aluno.idAluno ?? alteracao.aluno.id,
-    idTurma: alteracao.disciplina.turmaId,
-    idDisciplina: alteracao.disciplina.id,
-    nomeAluno: alteracao.aluno.nome,
-    nroNaTurma: alteracao.aluno.nroNaTurma,
-    resultIndex: alteracao.resultIndex ?? (alteracao.aluno.listaResultados || []).indexOf(alteracao.resultado),
-    idPeriodo: alteracao.resultado.idPeriodo,
-    idArea: alteracao.resultado.idArea,
-    nomePeriodo: alteracao.resultado.nomePeriodo,
-    aproveitamento: alteracao.aproveitamento
-  }));
-  persistenciaResultadosPeriodo = persistenciaResultadosPeriodo
-    .catch(() => {})
-    .then(() => chrome.storage.local.set({ [STORAGE_RESULTADOS_PERIODO_PENDENTES]: pendentes }))
-    .catch(error => console.error('[Dashboard] Falha ao persistir notas editadas:', error));
-  return persistenciaResultadosPeriodo;
+/**
+ * Persiste as alterações pendentes como rascunho local serializável,
+ * para não perder a edição ao atualizar a página. O rascunho guarda só
+ * identificadores e valores (ver utils/rascunhosPeriodo.js) e nunca é
+ * apresentado como nota gravada: o toast de pendências continua visível
+ * até a API confirmar o salvamento.
+ */
+async function persistirRascunhosResultadosPeriodo() {
+  try {
+    if (resultadosPeriodoAlterados.size === 0) {
+      await chrome.storage.local.remove(STORAGE_RESULTADOS_PERIODO_PENDENTES);
+      return;
+    }
+    const payload = RascunhosPeriodo.criarPayload(
+      [...resultadosPeriodoAlterados.values()],
+      dashboardData?.idRecHumano
+    );
+    await chrome.storage.local.set({ [STORAGE_RESULTADOS_PERIODO_PENDENTES]: payload });
+  } catch (error) {
+    console.error('[Dashboard] Falha ao salvar rascunho local de notas:', error);
+  }
 }
 
-async function restaurarResultadosPeriodoPendentes() {
+async function removerRascunhosResultadosPeriodo() {
   try {
-    const armazenado = await chrome.storage.local.get(STORAGE_RESULTADOS_PERIODO_PENDENTES);
-    const pendentes = armazenado[STORAGE_RESULTADOS_PERIODO_PENDENTES] || [];
-    for (const pendente of pendentes) {
-      for (const escola of dashboardData.escolas || []) {
-        for (const turma of escola.turmas || []) {
-          if (String(turma.id) !== String(pendente.idTurma)) continue;
-          for (const disciplina of turma.disciplinas || []) {
-            if (String(disciplina.id) !== String(pendente.idDisciplina)) continue;
-            const aluno = (disciplina.alunos || []).find(item => {
-              const ids = [item.matricula, item.idAluno, item.id, item.listaResultados?.[pendente.resultIndex]?.idAluno];
-              const possuiIdCorrespondente = pendente.idAluno != null && ids.some(id =>
-                id != null && String(id) === String(pendente.idAluno)
-              );
-              return possuiIdCorrespondente || (pendente.idAluno == null &&
-                item.nome === pendente.nomeAluno && String(item.nroNaTurma) === String(pendente.nroNaTurma));
-            });
-            let resultado = aluno?.listaResultados?.[pendente.resultIndex];
-            if (aluno && (!resultado || String(resultado.idPeriodo) !== String(pendente.idPeriodo) ||
-              String(resultado.idArea) !== String(pendente.idArea) ||
-              resultado.nomePeriodo !== pendente.nomePeriodo)) {
-              resultado = aluno.listaResultados.find(item =>
-                String(item.idPeriodo) === String(pendente.idPeriodo) &&
-                String(item.idArea) === String(pendente.idArea) &&
-                item.nomePeriodo === pendente.nomePeriodo
-              );
-            }
-            if (!aluno || !resultado) continue;
-            const resultIndex = indiceResultado(aluno, resultado);
-            const nota = (aluno.notas || []).find(item =>
-              (item.trimestre || item.nomePeriodo || '') === resultado.nomePeriodo
-            );
-            const key = `${chaveIdentificadorAluno(aluno)}_${turma.id}_${disciplina.id}_${resultIndex}`;
-            resultadosPeriodoAlterados.set(key, {
-              key,
-              aluno,
-              disciplina: { id: disciplina.id, turmaId: turma.id },
-              resultado,
-              periodo: resultado.nomePeriodo,
-              aproveitamento: pendente.aproveitamento,
-              resultIndex,
-              originalNota: nota?.nota,
-              tdElement: null
-            });
-            aplicarNotaPendenteLocal(aluno, resultado, pendente.aproveitamento);
-          }
-        }
-      }
+    await chrome.storage.local.remove(STORAGE_RESULTADOS_PERIODO_PENDENTES);
+  } catch (error) {
+    console.error('[Dashboard] Falha ao remover rascunhos locais de notas:', error);
+  }
+}
+
+/**
+ * Reflete no cache do dashboard apenas as alterações já confirmadas
+ * pela API. Sem isso, o reload monta a tela do cache antigo (ainda
+ * válido) e a nota salva só aparece após clicar em Sincronizar.
+ *
+ * Atualiza somente os itens confirmados localizados na cópia em
+ * cache, preservando o fetchedAt original; nunca grava o
+ * dashboardData inteiro da página, que pode conter rascunhos ainda
+ * não salvos. Sem cache ou sem localização, apenas loga: o
+ * salvamento na API já aconteceu e não deve ser desfeito por isto.
+ */
+async function atualizarCacheDashboardComConfirmados(alteracoesConfirmadas) {
+  if (!alteracoesConfirmadas?.length) return;
+  try {
+    const itens = alteracoesConfirmadas.map(alteracao =>
+      RascunhosPeriodo.serializarItem(alteracao));
+    const stored = await chrome.storage.local.get(STORAGE_DASHBOARD_CACHE);
+    const cache = stored[STORAGE_DASHBOARD_CACHE];
+    if (!cache?.data) {
+      console.info('[Dashboard] Sem cache para atualizar com as notas salvas.');
+      return;
     }
-    if (resultadosPeriodoAlterados.size !== pendentes.length) {
-      await persistirResultadosPeriodoPendentes();
+    if (cache.data.idRecHumano != null && dashboardData?.idRecHumano != null
+      && String(cache.data.idRecHumano) !== String(dashboardData.idRecHumano)) {
+      console.warn('[Dashboard] Cache pertence a outro professor; notas salvas não aplicadas ao cache.');
+      return;
+    }
+    const { atualizados, naoLocalizados } = RascunhosPeriodo.aplicarConfirmadosNoCache(
+      cache,
+      itens,
+      { calcularMediaFinal, encontrarNota: encontrarNotaCorrespondente }
+    );
+    if (atualizados > 0) {
+      // Mesmo objeto: fetchedAt continua o da sincronização original.
+      await chrome.storage.local.set({ [STORAGE_DASHBOARD_CACHE]: cache });
+    }
+    if (naoLocalizados > 0) {
+      console.warn(`[Dashboard] ${naoLocalizados} nota(s) salva(s) não localizada(s) no cache; sincronize para atualizar a tela.`);
     }
   } catch (error) {
-    console.error('[Dashboard] Falha ao restaurar notas editadas:', error);
+    console.error('[Dashboard] Falha ao atualizar o cache com as notas salvas:', error);
   }
+}
+
+/**
+ * Restaura o rascunho local sobre os dados recém-carregados (cache/API),
+ * reaplicando valor e estado pendente. Rascunho de outro professor, órfão
+ * ou em conflito com um valor oficial que mudou por fora é descartado
+ * sem quebrar a tela; o que sobra é regravado já podado.
+ */
+async function restaurarResultadosPeriodoPendentes() {
+  resultadosPeriodoAlterados.clear();
+  resultadosPeriodoFalhas.clear();
+  let payload;
+  try {
+    const stored = await chrome.storage.local.get(STORAGE_RESULTADOS_PERIODO_PENDENTES);
+    payload = stored[STORAGE_RESULTADOS_PERIODO_PENDENTES];
+  } catch (error) {
+    console.error('[Dashboard] Falha ao ler rascunho local de notas:', error);
+    return;
+  }
+  if (!payload) return;
+
+  const itens = RascunhosPeriodo.validarPayload(payload, dashboardData?.idRecHumano);
+  if (!itens) {
+    // Outro professor ou formato desconhecido: não reaplicar nada.
+    await removerRascunhosResultadosPeriodo();
+    return;
+  }
+
+  let descartados = 0;
+  for (const item of itens) {
+    const localizado = RascunhosPeriodo.localizar(dashboardData, item);
+    if (!localizado || RascunhosPeriodo.classificar(item, localizado.resultado) !== 'aplicar') {
+      descartados++;
+      continue;
+    }
+    const { aluno, disciplina, resultado, resultIndex } = localizado;
+    const key = chaveResultadoPeriodo(aluno, disciplina, resultado);
+    resultadosPeriodoAlterados.set(key, {
+      key,
+      aluno,
+      disciplina,
+      periodo: item.periodo || resultado.nomePeriodo,
+      resultado,
+      aproveitamento: item.aproveitamento,
+      resultIndex,
+      originalNota: item.originalNota,
+      resultadoOriginal: item.resultadoOriginal,
+    });
+    aplicarNotaPendenteLocal(aluno, resultado, item.aproveitamento);
+  }
+
+  if (resultadosPeriodoAlterados.size > 0) {
+    // Rascunho restaurado volta em modo edição, com o toast de pendências.
+    periodoEdicaoAtivo = true;
+  }
+  if (descartados > 0) {
+    console.info(`[Dashboard] ${descartados} rascunho(s) de nota descartado(s) por não corresponderem aos dados atuais.`);
+  }
+  await persistirRascunhosResultadosPeriodo();
+}
+
+function chaveResultadoPeriodo(aluno, disciplina, resultado) {
+  return RascunhosPeriodo.chave(
+    chaveIdentificadorAluno(aluno), disciplina.turmaId, disciplina.id, resultado
+  );
+}
+
+function sincronizarBotaoEdicaoPeriodo() {
+  const button = document.querySelector('#nav-edit-period-results');
+  if (!button) return;
+  button.setAttribute('aria-pressed', String(periodoEdicaoAtivo));
+  button.classList.toggle('active', periodoEdicaoAtivo);
+  const label = button.querySelector('span');
+  if (label) label.textContent = `Editar: ${periodoEdicaoAtivo ? 'ligado' : 'desligado'}`;
+  document.querySelectorAll('.preview-save-btn').forEach(saveButton => {
+    saveButton.hidden = !periodoEdicaoAtivo;
+  });
 }
 
 function indiceResultado(aluno, resultado) {
   return (aluno.listaResultados || []).indexOf(resultado);
+}
+
+function encontrarNotaCorrespondente(aluno, resultado) {
+  const notas = aluno.notas || [];
+  const resultadoId = resultado.idResultadoPeriodo ?? resultado.idResultado ?? resultado.id;
+  if (resultadoId != null) {
+    const porId = notas.find(item => {
+      const itemId = item.idResultadoPeriodo ?? item.idResultado ?? item.id;
+      return itemId != null && String(itemId) === String(resultadoId);
+    });
+    if (porId) return porId;
+  }
+
+  const idPeriodo = resultado.idPeriodoAvaliacao ?? resultado.idPeriodo ?? resultado.periodoId;
+  if (idPeriodo != null) {
+    const ehER = ehResultadoER(resultado.nomePeriodo);
+    const porPeriodo = notas.find(item => {
+      const itemIdPeriodo = item.idPeriodoAvaliacao ?? item.idPeriodo ?? item.periodoId;
+      return itemIdPeriodo != null && String(itemIdPeriodo) === String(idPeriodo) &&
+        ehResultadoER(item.nomePeriodo || item.trimestre) === ehER;
+    });
+    if (porPeriodo) return porPeriodo;
+  }
+
+  return notas.find(item => (item.trimestre || item.nomePeriodo || '') === resultado.nomePeriodo);
 }
 
 function chaveIdentificadorAluno(aluno) {
@@ -227,9 +329,7 @@ function chaveIdentificadorAluno(aluno) {
 }
 
 function aplicarNotaPendenteLocal(aluno, resultado, aproveitamento) {
-  const nota = (aluno.notas || []).find(item =>
-    (item.trimestre || item.nomePeriodo || '') === resultado.nomePeriodo
-  );
+  const nota = encontrarNotaCorrespondente(aluno, resultado);
   if (nota) nota.nota = aproveitamento == null ? null : String(aproveitamento).replace('.', ',');
 
   const listaComAlteracoes = (aluno.listaResultados || []).map(item => {
@@ -373,18 +473,14 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   }
 
-  document.querySelector('#nav-edit-period-results')?.addEventListener('click', (e) => {
+  document.querySelector('#nav-edit-period-results')?.addEventListener('click', () => {
     periodoEdicaoAtivo = !periodoEdicaoAtivo;
-    const button = e.currentTarget;
-    button.setAttribute('aria-pressed', String(periodoEdicaoAtivo));
-    button.classList.toggle('active', periodoEdicaoAtivo);
-    button.querySelector('span').textContent = `Editar: ${periodoEdicaoAtivo ? 'ligado' : 'desligado'}`;
     closeActiveNotaTooltip();
+    sincronizarBotaoEdicaoPeriodo();
   });
 
   // Botões do Header
   document.querySelector(SELECTORS.headerRefresh)?.addEventListener('click', () => loadDashboard(true));
-
   // Carga inicial
   loadDashboard(false);
 });
@@ -396,7 +492,7 @@ function displayError(errorMessage) {
   container.innerHTML = '';
   container.appendChild(createEl('div', {
     style: 'text-align: center; padding: 40px; color: #1b5e20; background-color: #c8e6c9; border-radius: 8px; margin: 20px;',
-    innerHTML: `<h3>Erro ao carregar dados</h3><p>${errorMessage}</p><p><strong>Dica:</strong> Certifique-se de que você está logado no portal EscolaRS em outra aba e tente recarregar esta página.</p>`
+    innerHTML: `<h3>Erro ao carregar dados</h3><p>${escapeHtml(errorMessage)}</p><p><strong>Dica:</strong> Certifique-se de que você está logado no portal EscolaRS em outra aba e tente recarregar esta página.</p>`
   }));
 }
 
@@ -458,7 +554,7 @@ function renderEscola(escola) {
   const turmaCards = escola.turmas.map(turma => renderTurma(turma, escola.nome));
 
   return createEl('div', { className: 'escola-card', dataset: { escolaNome: escola.nome } }, [
-    createEl('div', { className: 'escola-header', innerHTML: `<span>${escola.nome}</span><span style="font-size: 13px; opacity: 0.9;">${escola.turmas.length} turma(s)</span>` }),
+    createEl('div', { className: 'escola-header', innerHTML: `<span>${escapeHtml(escola.nome)}</span><span style="font-size: 13px; opacity: 0.9;">${escola.turmas.length} turma(s)</span>` }),
     ...turmaCards
   ]);
 }
@@ -469,14 +565,59 @@ function renderTurma(turma, escolaNome) {
   return createEl('div', { className: 'turma-card', dataset: { turmaNome: turma.nome, escolaNome: escolaNome } }, disciplinaCards);
 }
 
+function obterNotaPreVisualizadaNaoSalva(aluno, disciplina, turmaId) {
+  if (!preVisuStatus || !fstatSelectedPeriod || !dashboardData?.idRecHumano) return null;
+  const numeroPeriodo = fstatSelectedPeriod.match(/\d+/)?.[0];
+  if (!numeroPeriodo) return null;
+
+  const tipoPeriodo = fstatSelectedPeriod.toLowerCase().includes('sem') ? 'sem' : 'trim';
+  const ids = [aluno.id, aluno.matricula, aluno.codigo, aluno.idAluno].filter(id => id != null);
+  const calculo = ids
+    .map(id => preVisuCalculos[`${id}_${disciplina.id}`])
+    .find(item => item && item[preVisuStatus] != null);
+  const resultado = (aluno.listaResultados || []).find(item => {
+    const nome = (item.nomePeriodo || '').toLowerCase();
+    return nome.includes(tipoPeriodo) && nome.includes(numeroPeriodo) && !ehResultadoER(nome);
+  });
+
+  const toComparableScore = value => {
+    const raw = String(value ?? '').trim().replace(',', '.');
+    if (!raw) return null;
+    const score = Number(raw);
+    return Number.isFinite(score) ? Number(score.toFixed(1)) : null;
+  };
+  const aproveitamento = toComparableScore(calculo?.[preVisuStatus]);
+  const notaSalva = toComparableScore(resultado?.resultado);
+  const idPeriodo = resultado?.idPeriodo ?? resultado?.idPeriodoAvaliacao ?? resultado?.periodoId;
+  const idAluno = resultado?.idAluno ?? aluno.matricula ?? aluno.idAluno ?? aluno.id;
+
+  if (!calculo || aproveitamento == null || !resultado || idPeriodo == null ||
+    resultado.idArea == null || resultado.tpExpRes == null || idAluno == null) return null;
+
+  return {
+    aluno,
+    resultado,
+    idPeriodo,
+    idAluno,
+    aproveitamento: aproveitamento.toFixed(1),
+    alterada: notaSalva == null || notaSalva !== aproveitamento
+  };
+}
+
+function turmaTemNotasPreVisualizadasNaoSalvas(disciplina, turmaId) {
+  return getAlunosAtivos(disciplina.alunos || []).some(aluno =>
+    obterNotaPreVisualizadaNaoSalva(aluno, disciplina, turmaId)?.alterada
+  );
+}
+
 function renderDisciplina(disc, turmaNome, turmaId) {
   const alunos = disc.alunos || [];
   const disciplina = disc.disciplina || 'Disciplina';
 
   if (disc.erro) {
     return createEl('div', { className: 'turma-card-content', dataset: { disciplinaNome: disciplina, turmaNome: turmaNome } }, [
-      createEl('div', { className: 'turma-header', innerHTML: `<div style="flex: 1;"><div>${turmaNome} - ${disciplina}</div><div class="turma-info">Erro ao carregar turma</div></div>` }),
-      createEl('div', { className: 'erro-turma', innerHTML: `<div style="padding: 20px; background-color: #ffebee; border-left: 4px solid #c62828; border-radius: 4px; margin: 15px 0;"><strong style="color: #c62828;">⚠️ Erro ao carregar turma</strong><p style="margin: 8px 0 0 0; font-size: 13px; color: #b71c1c;">${disc.erro}</p></div>` })
+      createEl('div', { className: 'turma-header', innerHTML: `<div style="flex: 1;"><div>${escapeHtml(turmaNome)} - ${escapeHtml(disciplina)}</div><div class="turma-info">Erro ao carregar turma</div></div>` }),
+      createEl('div', { className: 'erro-turma', innerHTML: `<div style="padding: 20px; background-color: #ffebee; border-left: 4px solid #c62828; border-radius: 4px; margin: 15px 0;"><strong style="color: #c62828;">⚠️ Erro ao carregar turma</strong><p style="margin: 8px 0 0 0; font-size: 13px; color: #b71c1c;">${escapeHtml(disc.erro)}</p></div>` })
     ]);
   }
 
@@ -511,14 +652,55 @@ function renderDisciplina(disc, turmaNome, turmaId) {
     openChartsModal(disc, turmaNome);
   });
 
-  const headerDiv = createEl('div', { className: 'turma-header' }, [headerInfoDiv, chartBtn]);
+  const headerActions = [chartBtn];
+  if (turmaTemNotasPreVisualizadasNaoSalvas(disc, turmaId)) {
+    const savePreviewBtn = createEl('button', {
+      type: 'button',
+      className: 'chart-btn preview-save-btn',
+      title: `Salvar notas da pré-visualização (${preVisuStatus}) nesta turma`,
+      'aria-label': `Salvar notas da pré-visualização para ${turmaNome} — ${disciplina}`,
+      innerHTML: '<i data-lucide="save"></i>'
+    });
+    savePreviewBtn.hidden = !periodoEdicaoAtivo;
+    savePreviewBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      salvarPreVisualizacaoDaTurma(disc, turmaId, savePreviewBtn);
+    });
+    headerActions.unshift(savePreviewBtn);
+  }
+  const headerDiv = createEl('div', { className: 'turma-header' }, [
+    headerInfoDiv,
+    createEl('div', { className: 'turma-header-actions' }, headerActions)
+  ]);
 
   return createEl('div', { className: 'turma-card-content', dataset: { disciplinaNome: disciplina, turmaNome: turmaNome } }, [
     headerDiv,
-    createStudentsTable(alunos, disciplina, { id: disc.id, turmaId })
+    createStudentsTable(alunos, disciplina, { id: disc.id, turmaId, nome: disciplina })
   ]);
 }
 
+
+/**
+ * Célula do nome: nome e situação entram como texto puro (nunca via
+ * innerHTML), e só o <span> intencional da situação é montado como HTML.
+ */
+function createNomeAlunoCell(aluno) {
+  const { nome, situacaoDescricao } = getPartesNomeComSituacao(aluno);
+  const filhos = [createEl('strong', {}, [nome])];
+  if (situacaoDescricao) {
+    filhos.push(' ', createEl('span', { className: 'aluno-inativo-descricao' }, [`(${situacaoDescricao})`]));
+  }
+  return createEl('td', {}, filhos);
+}
+
+function alunoTemAlteracaoPendente(aluno, disciplinaInfo, periodo) {
+  return [...resultadosPeriodoAlterados.values()].some(alteracao =>
+    alteracao.aluno === aluno
+    && String(alteracao.disciplina.turmaId) === String(disciplinaInfo.turmaId)
+    && String(alteracao.disciplina.id) === String(disciplinaInfo.id)
+    && alteracao.periodo === periodo
+  );
+}
 
 function createStudentsTable(alunos, disciplina, disciplinaInfo) {
   const { periodos, isSemestre } = detectarTipoEPeriodos(alunos);
@@ -554,7 +736,7 @@ function createStudentsTable(alunos, disciplina, disciplinaInfo) {
     let cells = [
       createEl('td', { style: 'text-align:center;' }, [isNaN(parseInt(aluno.nroNaTurma, 10)) ? '' : `${aluno.nroNaTurma}`]),
       createAvatarCell(aluno),
-      createEl('td', { innerHTML: `<strong>${getNomeComSituacao(aluno)}</strong>` }),
+      createNomeAlunoCell(aluno),
     ];
 
     if (isInativo) {
@@ -579,11 +761,14 @@ function createStudentsTable(alunos, disciplina, disciplinaInfo) {
           cellContent = nota;
         }
 
+        const pendente = alunoTemAlteracaoPendente(aluno, disciplinaInfo, p);
         const td = createEl('td', {
           innerHTML: cellContent,
-          className: cellClass,
+          className: pendente ? `${cellClass} nota-pendente` : cellClass,
           style: 'text-align:center;',
-          title: cellTitle
+          title: pendente
+            ? `${cellTitle} Alteração pendente, ainda não gravada no EscolaRS.`
+            : cellTitle
         });
         td.addEventListener('click', (e) => {
           e.stopPropagation();
@@ -666,20 +851,23 @@ function toggleNotaTooltip(e, tdElement, aluno, periodo, disciplina) {
   const tipoPeriodo = periodo.toLowerCase().includes('sem') ? 'sem' : 'trim';
   const encontrarResultadoPeriodo = (isER) => (aluno.listaResultados || []).find(r => {
     const nome = (r.nomePeriodo || '').toLowerCase();
-    if (!nome.includes(periodoMatch?.[1] || '')) return false;
-    // Algumas respostas do ER vêm nomeadas apenas como "Exame de Recuperação" e
-    // não repetem "Trimestre/Semestre" no nome do período.
+    const numeroExato = periodoMatch?.[1]
+      ? new RegExp(`(^|\\D)${periodoMatch[1]}(?=\\D|$)`).test(nome)
+      : false;
+    if (!numeroExato) return false;
     if (isER) return ehResultadoER(nome);
     return nome.includes(tipoPeriodo) && !ehResultadoER(nome);
   });
   const resultadoRegular = encontrarResultadoPeriodo(false);
-  const resultadoER = encontrarResultadoPeriodo(true);
+  const resultadoER = (aluno.listaResultados || []).find(r =>
+    resultadoERDoPeriodo(r, periodo, aluno.listaResultados)
+  );
   // Um ER pode existir antes de receber nota; mantenha a linha visível e editável.
   const temER = notaER !== '--' || Boolean(resultadoER);
   const valorEditavel = (resultado, valor, badgeClass, id) => {
     if (!resultado) return `<span class="tooltip-val ${badgeClass}">${valor}</span>`;
     const index = aluno.listaResultados.indexOf(resultado);
-    const key = `${chaveIdentificadorAluno(aluno)}_${disciplina.turmaId}_${disciplina.id}_${index}`;
+    const key = chaveResultadoPeriodo(aluno, disciplina, resultado);
     const alteracaoPendente = resultadosPeriodoAlterados.get(key);
     const exibido = alteracaoPendente ? (alteracaoPendente.aproveitamento ?? '') : valor;
     const editClass = periodoEdicaoAtivo ? ' tooltip-editable-value' : '';
@@ -786,8 +974,8 @@ function toggleNotaTooltip(e, tdElement, aluno, periodo, disciplina) {
 
   tooltip.innerHTML = `
     <div class="tooltip-header">
-      <strong class="tooltip-aluno-nome" title="${aluno.nome}">${nomeExibicao}</strong>
-      <span class="tooltip-sub">${periodo}</span>
+      <strong class="tooltip-aluno-nome" title="${escapeHtml(aluno.nome)}">${escapeHtml(nomeExibicao)}</strong>
+      <span class="tooltip-sub">${escapeHtml(periodo)}</span>
     </div>
     <div class="tooltip-body">
       ${rowsHtml}
@@ -819,15 +1007,19 @@ function toggleNotaTooltip(e, tdElement, aluno, periodo, disciplina) {
       input.focus();
       input.select();
       let draftSaved = false;
-      input.addEventListener('input', () => { draftSaved = false; });
+      input.addEventListener('input', () => {
+        draftSaved = false;
+        resultadosPeriodoFalhas.delete(key);
+      });
       const saveDraft = () => {
         if (draftSaved) return;
         const alteracaoAnterior = resultadosPeriodoAlterados.get(key);
         const notaOriginal = alteracaoAnterior
           ? alteracaoAnterior.originalNota
-          : (aluno.notas || []).find(n =>
-            (n.trimestre || n.nomePeriodo || '') === result.nomePeriodo
-          )?.nota;
+          : encontrarNotaCorrespondente(aluno, result)?.nota;
+        const resultadoOriginal = alteracaoAnterior
+          ? alteracaoAnterior.resultadoOriginal
+          : (result.resultado ?? null);
         const raw = input.value.trim().replace(',', '.');
         const originalRaw = String(result.resultado ?? '').trim().replace(',', '.');
         if (raw === '') {
@@ -837,13 +1029,14 @@ function toggleNotaTooltip(e, tdElement, aluno, periodo, disciplina) {
           } else {
             resultadosPeriodoAlterados.set(key, {
               key, aluno, disciplina, periodo, resultado: result,
-              aproveitamento: null, tdElement, resultIndex: index, originalNota: notaOriginal
+              aproveitamento: null, tdElement, resultIndex: index, originalNota: notaOriginal,
+              resultadoOriginal
             });
             aplicarNotaPendenteLocal(aluno, result, null);
           }
           tdElement.textContent = getNotaTexto(aluno.notas, periodo);
-          persistirResultadosPeriodoPendentes();
           atualizarToastSalvarResultados();
+          void persistirRascunhosResultadosPeriodo();
           draftSaved = true;
           return;
         }
@@ -862,13 +1055,14 @@ function toggleNotaTooltip(e, tdElement, aluno, periodo, disciplina) {
         } else {
           resultadosPeriodoAlterados.set(key, {
             key, aluno, disciplina, periodo, resultado: result,
-            aproveitamento: value.toFixed(1), tdElement, resultIndex: index, originalNota: notaOriginal
+            aproveitamento: value.toFixed(1), tdElement, resultIndex: index, originalNota: notaOriginal,
+            resultadoOriginal
           });
           aplicarNotaPendenteLocal(aluno, result, value.toFixed(1));
           tdElement.textContent = getNotaTexto(aluno.notas, periodo);
         }
-        persistirResultadosPeriodoPendentes();
         atualizarToastSalvarResultados();
+        void persistirRascunhosResultadosPeriodo();
         input.value = value.toFixed(1);
         draftSaved = true;
       };
@@ -945,11 +1139,39 @@ function atualizarToastSalvarResultados() {
     document.body.appendChild(toast);
   }
   toast.replaceChildren(
-    createEl('span', {}, [`${resultadosPeriodoAlterados.size} alteração(ões) não salvas`]),
+    createEl('span', {}, [`${resultadosPeriodoAlterados.size} alteração(ões) não salvas. Rascunho local; ainda não gravado no EscolaRS.`]),
+    createEl('button', { type: 'button', className: 'period-discard-button', innerHTML: '<i data-lucide="undo-2"></i> Descartar alterações' }),
     createEl('button', { type: 'button', className: 'period-save-button', innerHTML: '<i data-lucide="save"></i> Salvar alterações' })
   );
-  toast.querySelector('button').addEventListener('click', salvarResultadosPeriodoAlterados);
+  if (resultadosPeriodoFalhas.size) {
+    const listaFalhas = createEl('ul', { className: 'period-save-failures', role: 'alert' });
+    for (const { alteracao, motivo, idArea } of resultadosPeriodoFalhas.values()) {
+      listaFalhas.append(createEl('li', {}, [
+        `${alteracao.aluno.nome || alteracao.aluno.matricula} — ${alteracao.disciplina.nome || `disciplina ${alteracao.disciplina.id}`} — ${alteracao.periodo} (idArea ${idArea ?? 'ausente'}): ${motivo}`
+      ]));
+    }
+    toast.append(listaFalhas);
+  }
+  toast.querySelector('.period-discard-button').addEventListener('click', descartarResultadosPeriodoAlterados);
+  toast.querySelector('.period-save-button').addEventListener('click', salvarResultadosPeriodoAlterados);
   if (window.lucide) lucide.createIcons({ nodes: [toast] });
+}
+
+async function descartarResultadosPeriodoAlterados() {
+  const alteracoes = [...resultadosPeriodoAlterados.values()];
+  if (!alteracoes.length) return;
+
+  closeActiveNotaTooltip();
+  for (const alteracao of alteracoes) {
+    resultadosPeriodoAlterados.delete(alteracao.key);
+    resultadosPeriodoFalhas.delete(alteracao.key);
+    aplicarNotaPendenteLocal(alteracao.aluno, alteracao.resultado, alteracao.originalNota);
+  }
+
+  await persistirRascunhosResultadosPeriodo();
+  renderApp();
+  atualizarToastSalvarResultados();
+  showToast(`${alteracoes.length} alteração(ões) descartada(s).`, 'info');
 }
 
 function showToast(message, type = 'info') {
@@ -980,6 +1202,7 @@ async function salvarResultadosPeriodoAlterados(e) {
   const button = e.currentTarget;
   const alteracoes = [...resultadosPeriodoAlterados.values()];
   if (!alteracoes.length) return;
+  resultadosPeriodoFalhas.clear();
   const payload = alteracoes.map(({ aluno, disciplina, resultado, aproveitamento }) => {
     const item = {
       idAluno: resultado.idAluno || aluno.matricula,
@@ -987,34 +1210,33 @@ async function salvarResultadosPeriodoAlterados(e) {
       idDisciplina: disciplina.id,
       idProfessor: dashboardData.idRecHumano,
       idPeriodo: resultado.idPeriodo,
-      idArea: resultado.idArea,
       aproveitamento: aproveitamento ?? null,
       tpExpRes: resultado.tpExpRes,
       area: resultado.area ?? false
     };
-    // A API exige esses identificadores extras para gravar resultados de ER.
-    if (ehResultadoER(resultado.nomePeriodo)) {
-      if (resultado.idAproveitAval != null) item.idAproveitAval = resultado.idAproveitAval;
-      if (resultado.idResultadoPeriodo != null) item.idResultadoPeriodo = resultado.idResultadoPeriodo;
-    }
+    if (resultado.idArea != null && resultado.idArea !== '') item.idArea = resultado.idArea;
+    if (resultado.idAproveitAval != null) item.idAproveitAval = resultado.idAproveitAval;
+    if (resultado.idResultadoPeriodo != null) item.idResultadoPeriodo = resultado.idResultadoPeriodo;
     return item;
   });
 
-  const camposObrigatorios = ['idAluno', 'idTurma', 'idDisciplina', 'idProfessor', 'idPeriodo', 'idArea', 'tpExpRes'];
+  const camposObrigatorios = ['idAluno', 'idTurma', 'idDisciplina', 'idProfessor', 'idPeriodo', 'tpExpRes'];
   const itensComAlteracao = payload.map((item, index) => ({ item, alteracao: alteracoes[index] }));
-  const camposAusentes = ({ item, alteracao }) => {
-    const obrigatorios = [...camposObrigatorios];
-    if (ehResultadoER(alteracao.resultado.nomePeriodo)) {
-      obrigatorios.push('idAproveitAval', 'idResultadoPeriodo');
-    }
-    return obrigatorios.filter(campo => item[campo] == null || item[campo] === '');
-  };
+  const camposAusentes = ({ item }) => camposObrigatorios.filter(campo => item[campo] == null || item[campo] === '');
   const resultadosInvalidos = itensComAlteracao.filter(registro => camposAusentes(registro).length);
   const resultadosValidos = itensComAlteracao.filter(registro => !camposAusentes(registro).length);
 
   if (resultadosInvalidos.length) {
+    for (const registro of resultadosInvalidos) {
+      resultadosPeriodoFalhas.set(registro.alteracao.key, {
+        alteracao: registro.alteracao,
+        motivo: `campos obrigatórios ausentes: ${camposAusentes(registro).join(', ')}`,
+        idArea: registro.item.idArea
+      });
+    }
     console.error('[Dashboard] Resultados ignorados por campos ausentes:', resultadosInvalidos.map(({ item, alteracao }) => ({
       aluno: alteracao.aluno.nome || alteracao.aluno.matricula,
+      disciplina: alteracao.disciplina.nome || alteracao.disciplina.id,
       matricula: alteracao.aluno.matricula,
       turma: item.idTurma,
       disciplina: item.idDisciplina,
@@ -1026,47 +1248,79 @@ async function salvarResultadosPeriodoAlterados(e) {
   if (!resultadosValidos.length) {
     if (resultadosInvalidos.length) {
       showToast('Nenhum resultado foi enviado. Consulte o console para ver os campos ausentes.', 'error');
+      atualizarToastSalvarResultados();
     }
     return;
   }
   button.disabled = true;
   button.innerHTML = '<i data-lucide="loader-circle"></i> Salvando…';
   if (window.lucide) lucide.createIcons({ nodes: [button] });
-  const payloadPorTurma = new Map();
+  const payloadPorRota = new Map();
   for (const registro of resultadosValidos) {
     const { item } = registro;
-    const turmaId = String(item.idTurma);
-    if (!payloadPorTurma.has(turmaId)) payloadPorTurma.set(turmaId, []);
-    payloadPorTurma.get(turmaId).push(registro);
+    const routeKey = [item.idTurma, item.idDisciplina, item.idProfessor, item.idPeriodo].map(String).join('_');
+    if (!payloadPorRota.has(routeKey)) payloadPorRota.set(routeKey, []);
+    payloadPorRota.get(routeKey).push(registro);
   }
 
   let salvos = 0;
-  let descartadosPorErro = 0;
-  for (const registrosTurma of payloadPorTurma.values()) {
+  const confirmados = [];
+  let pendentesPorErro = resultadosInvalidos.length;
+  const errosSalvar = [...resultadosPeriodoFalhas.values()].map(({ alteracao, motivo, idArea }) =>
+    `${alteracao.aluno.nome || alteracao.aluno.matricula} — ${alteracao.disciplina.nome || `disciplina ${alteracao.disciplina.id}`} (idArea ${idArea ?? 'ausente'}): ${motivo}`
+  );
+  for (const registrosRota of payloadPorRota.values()) {
     try {
-      await gravarResultadoPeriodoEmLista(registrosTurma.map(({ item }) => item));
-      for (const { alteracao } of registrosTurma) {
+      const resposta = await gravarResultadoPeriodoEmLista(registrosRota.map(({ item }) => item));
+      const falhaApi = (Array.isArray(resposta) ? resposta : [resposta])
+        .find(item => item?.falhou === true);
+      if (falhaApi) throw new Error(falhaApi.mensagem || falhaApi.message || 'A API recusou o salvamento.');
+
+      for (const { alteracao } of registrosRota) {
         alteracao.resultado.resultado = alteracao.aproveitamento;
         resultadosPeriodoAlterados.delete(alteracao.key);
+        resultadosPeriodoFalhas.delete(alteracao.key);
         aplicarNotaPendenteLocal(alteracao.aluno, alteracao.resultado, alteracao.aproveitamento);
+        confirmados.push(alteracao);
         salvos++;
       }
     } catch (error) {
-      console.error(`[Dashboard] Erro ao salvar resultados da turma ${registrosTurma[0].item.idTurma}; alterações descartadas:`, error);
-      for (const { alteracao } of registrosTurma) {
-        resultadosPeriodoAlterados.delete(alteracao.key);
-        aplicarNotaPendenteLocal(alteracao.aluno, alteracao.resultado, alteracao.originalNota);
-        descartadosPorErro++;
+      // Se o servidor falhar ao processar a lista, isola os itens para apontar
+      // o aluno que causou o erro e ainda gravar os demais resultados.
+      for (const { item, alteracao } of registrosRota) {
+        try {
+          const respostaIndividual = await gravarResultadoPeriodoEmLista([item]);
+          const falhaIndividual = (Array.isArray(respostaIndividual) ? respostaIndividual : [respostaIndividual])
+            .find(resultado => resultado?.falhou === true || resultado?.falhou === 1 || String(resultado?.falhou).toLowerCase() === 'true');
+          if (falhaIndividual) {
+            throw new Error(falhaIndividual.mensagem || falhaIndividual.message || 'A API recusou o salvamento.');
+          }
+          alteracao.resultado.resultado = alteracao.aproveitamento;
+          resultadosPeriodoAlterados.delete(alteracao.key);
+          aplicarNotaPendenteLocal(alteracao.aluno, alteracao.resultado, alteracao.aproveitamento);
+          confirmados.push(alteracao);
+          salvos++;
+        } catch (erroIndividual) {
+          console.error(`[Dashboard] Erro ao salvar nota de ${alteracao.aluno.nome || alteracao.aluno.matricula}, período ${alteracao.periodo}:`, erroIndividual);
+          resultadosPeriodoFalhas.set(alteracao.key, { alteracao, motivo: erroIndividual.message, idArea: item.idArea });
+          errosSalvar.push(`${alteracao.aluno.nome || alteracao.aluno.matricula} — ${alteracao.disciplina.nome || `disciplina ${alteracao.disciplina.id}`} (idArea ${item.idArea}): ${erroIndividual.message}`);
+          pendentesPorErro++;
+        }
       }
     }
   }
 
-  await persistirResultadosPeriodoPendentes();
+  // Reflete os confirmados no cache para o reload não voltar à nota
+  // antiga; pendentes/com erro ficam fora do cache.
+  await atualizarCacheDashboardComConfirmados(confirmados);
+  // Itens confirmados já saíram do mapa; o rascunho regravado contém
+  // apenas o que continua pendente por erro, para sobreviver a um reload.
+  await persistirRascunhosResultadosPeriodo();
   closeActiveNotaTooltip();
   renderApp();
   atualizarToastSalvarResultados();
-  if (descartadosPorErro) {
-    showToast(`${salvos} resultado(s) salvo(s); ${descartadosPorErro} alteração(ões) descartada(s) após erro.`, 'error');
+  if (pendentesPorErro) {
+    showToast(`${salvos} resultado(s) salvo(s); ${pendentesPorErro} alteração(ões) continuam pendentes. ${errosSalvar[0] || ''}`, 'error');
   } else {
     showToast(`${salvos} resultado(s) salvo(s).`, 'success');
   }
@@ -1479,6 +1733,103 @@ async function carregarPreVisualizacaoPeriodo(periodoStr) {
   }
 }
 
+async function salvarPreVisualizacaoDaTurma(disciplina, turmaId, button) {
+  const payloadPorPeriodo = new Map();
+  let ignorados = 0;
+
+  for (const aluno of getAlunosAtivos(disciplina.alunos || [])) {
+    const candidata = obterNotaPreVisualizadaNaoSalva(aluno, disciplina, turmaId);
+    if (!candidata?.alterada) {
+      if (!candidata) ignorados++;
+      continue;
+    }
+
+    const { resultado, idPeriodo, idAluno, aproveitamento } = candidata;
+    const item = {
+      idAluno,
+      idTurma: turmaId,
+      idDisciplina: disciplina.id,
+      idProfessor: dashboardData.idRecHumano,
+      idPeriodo,
+      idArea: resultado.idArea,
+      aproveitamento,
+      tpExpRes: resultado.tpExpRes,
+      area: resultado.area ?? false
+    };
+    if (item.idAluno == null) {
+      ignorados++;
+      continue;
+    }
+
+    if (!payloadPorPeriodo.has(String(idPeriodo))) payloadPorPeriodo.set(String(idPeriodo), []);
+    payloadPorPeriodo.get(String(idPeriodo)).push({ item, aluno, resultado });
+  }
+
+  const total = [...payloadPorPeriodo.values()].reduce((count, lote) => count + lote.length, 0);
+  if (!total) {
+    showToast('Não há notas desta turma com os dados necessários para salvar.', 'warning');
+    return;
+  }
+
+  button.disabled = true;
+  button.innerHTML = '<i data-lucide="loader-circle"></i>';
+  if (window.lucide) lucide.createIcons({ nodes: [button] });
+
+  let salvos = 0;
+  const confirmados = [];
+  const falhas = [];
+  for (const lote of payloadPorPeriodo.values()) {
+    try {
+      const resposta = await gravarResultadoPeriodoEmLista(lote.map(registro => registro.item));
+      const falhaApi = (Array.isArray(resposta) ? resposta : [resposta])
+        .find(item => item?.falhou === true);
+      if (falhaApi) throw new Error(falhaApi.mensagem || falhaApi.message || 'A API recusou o salvamento.');
+
+      for (const registro of lote) {
+        const { aluno, resultado, item } = registro;
+        const resultadoOriginal = resultado.resultado ?? null;
+        resultado.resultado = item.aproveitamento;
+        let nota = (aluno.notas || []).find(n =>
+          (n.trimestre || n.nomePeriodo) === resultado.nomePeriodo
+        );
+        if (!nota) {
+          aluno.notas ||= [];
+          nota = { trimestre: resultado.nomePeriodo, nomePeriodo: resultado.nomePeriodo };
+          aluno.notas.push(nota);
+        }
+        nota.nota = item.aproveitamento.replace('.', ',');
+        delete nota.originalNota;
+        delete nota.isPreVisAdded;
+        delete aluno.originalMediaFinal;
+        aluno.mediaFinal = calcularMediaFinal(aluno.listaResultados || []);
+        confirmados.push({
+          key: chaveResultadoPeriodo(aluno, { id: disciplina.id, turmaId }, resultado),
+          aluno,
+          disciplina: { id: disciplina.id, turmaId, nome: disciplina.disciplina },
+          periodo: resultado.nomePeriodo,
+          resultado,
+          aproveitamento: item.aproveitamento,
+          resultadoOriginal,
+        });
+        salvos++;
+      }
+    } catch (error) {
+      console.error('[Dashboard] Falha ao salvar notas da pré-visualização:', error);
+      falhas.push(error.message);
+    }
+  }
+
+  // Mesmo cuidado do modo edição: confirmados entram no cache para
+  // o reload não voltar às notas antigas.
+  await atualizarCacheDashboardComConfirmados(confirmados);
+  renderApp();
+  if (falhas.length) {
+    showToast(`${salvos} nota(s) salva(s); houve falha em ${falhas.length} lote(s). ${falhas[0]}`, 'error');
+  } else {
+    showToast(`${salvos} nota(s) salva(s) na lista da turma.${ignorados ? ` ${ignorados} aluno(s) ignorado(s) por falta de cálculo ou dados do período.` : ''}`, 'success');
+  }
+}
+
 function aplicarPreVisualizacao(tipo) {
   preVisuStatus = tipo;
 
@@ -1714,7 +2065,7 @@ function openChartsModal(disc, turmaNome) {
     const tabEl = createEl('button', {
       className: 'charts-tab' + (i === 0 ? ' charts-tab-active' : ''),
       dataset: { tabId: tab.id },
-      innerHTML: `<i data-lucide="${tab.icon}"></i> ${tab.label}`
+      innerHTML: `<i data-lucide="${escapeHtml(tab.icon)}"></i> ${escapeHtml(tab.label)}`
     });
     tabEl.addEventListener('click', () => {
       tabsContainer.querySelectorAll('.charts-tab').forEach(t => t.classList.remove('charts-tab-active'));
@@ -1837,7 +2188,9 @@ function renderChart(chartId, container, alunos, periodos) {
  */
 function getNotaParaGrafico(aluno, selectedPeriod) {
   if (!selectedPeriod) {
-    return aluno.mediaFinal > 0 ? aluno.mediaFinal : null;
+    return aluno.mediaFinal != null && Number.isFinite(Number(aluno.mediaFinal))
+      ? Number(aluno.mediaFinal)
+      : null;
   }
   const notaTxt = getNotaTexto(aluno.notas, selectedPeriod);
   if (notaTxt === '--') return null;
