@@ -19,11 +19,12 @@ const STORAGE_KEY = 'escolaRsResultadosPeriodoPendentes';
 
 function loadModules(extra = {}) {
   const context = vm.createContext({ console, ...extra });
-  for (const file of ['utils/dom.js', 'utils/aluno.js', 'utils/rascunhosPeriodo.js']) {
+  for (const file of ['utils/dom.js', 'utils/aluno.js', 'utils/rascunhosPeriodo.js', 'utils/notas.js']) {
     vm.runInContext(fs.readFileSync(path.join(ROOT, file), 'utf8'), context, { filename: file });
   }
   // const de topo não vira propriedade do contexto; expõe explicitamente.
   context.RascunhosPeriodo = vm.runInContext('RascunhosPeriodo', context);
+  context.calcularMediaFinal = vm.runInContext('calcularMediaFinal', context);
   return context;
 }
 
@@ -238,4 +239,102 @@ test('clearAuthentication remove o rascunho junto da sessão', async () => {
   );
   await context.AuthStorage.clearAuthentication();
   assert.ok(!(STORAGE_KEY in store));
+});
+
+function cacheFixture() {
+  const resultados = (base, valores) => valores.map((valor, i) => ({
+    idAluno: base, idPeriodo: i + 1, nomePeriodo: `${i + 1}º Trimestre`,
+    idResultadoPeriodo: base * 10 + i + 1, tpExpRes: 'N', area: false,
+    resultado: valor,
+  }));
+  const aluno = (matricula, valores) => {
+    const listaResultados = resultados(matricula, valores);
+    return {
+      nome: `Aluno ${matricula}`, matricula,
+      situacao: { ativo: true },
+      listaResultados,
+      notas: listaResultados.map(res => ({ ...res, trimestre: res.nomePeriodo, nota: res.resultado })),
+      mediaFinal: 6.1,
+    };
+  };
+  return {
+    fetchedAt: '2026-12-17T12:00:00.000Z',
+    data: {
+      idRecHumano: 42,
+      escolas: [{
+        nome: 'Escola Exemplo',
+        turmas: [{
+          id: 10, nome: 'Turma Exemplo',
+          disciplinas: [{
+            id: 20, disciplina: 'Física',
+            alunos: [aluno(1001, ['5.0', '6.0', '7.0']), aluno(1002, ['6.0', '6.0', '6.0'])],
+          }],
+        }],
+      }],
+    },
+  };
+}
+
+function opcoesCache(ctx) {
+  return {
+    calcularMediaFinal: ctx.calcularMediaFinal,
+    encontrarNota: (aluno, resultado) => (aluno.notas || []).find(nota =>
+      String(nota.idResultadoPeriodo) === String(resultado.idResultadoPeriodo)),
+  };
+}
+
+test('confirmado pela API atualiza o cache e preserva fetchedAt; pendente fica fora', () => {
+  const ctx = loadModules();
+  const cache = cacheFixture();
+  const dadosPagina = structuredClone(cache.data);
+  const disc = dadosPagina.escolas[0].turmas[0].disciplinas[0];
+
+  // Só o primeiro foi confirmado; o segundo segue pendente/com erro
+  // e não entra na lista enviada ao cache.
+  const confirmado = {
+    key: 'chave-0', aluno: disc.alunos[0],
+    disciplina: { id: 20, turmaId: 10, nome: 'Física' },
+    periodo: '1º Trimestre', resultado: disc.alunos[0].listaResultados[0],
+    aproveitamento: '8.0', resultadoOriginal: '5.0',
+  };
+  const item = ctx.RascunhosPeriodo.serializarItem(confirmado);
+  const resumo = ctx.RascunhosPeriodo.aplicarConfirmadosNoCache(cache, [item], opcoesCache(ctx));
+
+  assert.deepEqual({ ...resumo }, { atualizados: 1, naoLocalizados: 0 });
+  assert.equal(cache.fetchedAt, '2026-12-17T12:00:00.000Z', 'fetchedAt original preservado');
+  const [um, dois] = cache.data.escolas[0].turmas[0].disciplinas[0].alunos;
+  assert.equal(um.listaResultados[0].resultado, '8.0');
+  assert.equal(um.notas[0].nota, '8,0');
+  assert.equal(um.notas[0].resultado, '8.0');
+  assert.equal(um.mediaFinal, 7.0, 'média recalculada com a nota confirmada');
+  assert.equal(dois.listaResultados[0].resultado, '6.0', 'pendente não entra no cache');
+  assert.equal(dois.notas[0].nota, '6.0');
+});
+
+test('cache ausente ou item órfão não quebra e conta não localizados', () => {
+  const ctx = loadModules();
+  const item = {
+    key: 'x', turmaId: 10, disciplinaId: 20, alunoId: 9999, idAluno: 9999,
+    idPeriodo: 1, nomePeriodo: '1º Trimestre', idResultadoPeriodo: 99991,
+    aproveitamento: '9.0',
+  };
+  assert.deepEqual(
+    { ...ctx.RascunhosPeriodo.aplicarConfirmadosNoCache(null, [item], opcoesCache(ctx)) },
+    { atualizados: 0, naoLocalizados: 1 }
+  );
+  assert.deepEqual(
+    { ...ctx.RascunhosPeriodo.aplicarConfirmadosNoCache({}, [item], opcoesCache(ctx)) },
+    { atualizados: 0, naoLocalizados: 1 }
+  );
+  const cache = cacheFixture();
+  const antes = structuredClone(cache);
+  assert.deepEqual(
+    { ...ctx.RascunhosPeriodo.aplicarConfirmadosNoCache(cache, [item], opcoesCache(ctx)) },
+    { atualizados: 0, naoLocalizados: 1 }
+  );
+  assert.deepEqual(cache, antes, 'órfão não altera o cache');
+  assert.deepEqual(
+    { ...ctx.RascunhosPeriodo.aplicarConfirmadosNoCache(cache, [], opcoesCache(ctx)) },
+    { atualizados: 0, naoLocalizados: 0 }
+  );
 });
