@@ -1,6 +1,6 @@
 # Documentação Técnica e Conceitual — Extensão EscolaRS
 
-> **Versão da Extensão:** 0.6.0 (release limitada ao dashboard de notas, com edição de notas)
+> **Versão da Extensão:** 0.6.1 (release limitada ao dashboard de notas, com edição de notas)
 > **Plataforma:** Google Chrome (Manifest V3)  
 > **Público-Alvo:** Professores da rede pública estadual do Rio Grande do Sul (SEDUC-RS / PROCERGS)  
 > **Repositório:** [https://github.com/EduardoLBorges/escolaRS-extensao](https://github.com/EduardoLBorges/escolaRS-extensao)
@@ -301,7 +301,7 @@ Esta release disponibiliza somente o dashboard de notas:
 ### Dashboard de Notas (`ui/dashboard/`)
 - **Organização Hierárquica:** Agrupamento por Escola $\rightarrow$ Turma $\rightarrow$ Disciplina.
 - **Estatísticas em Tempo Real:** Total de alunos ativos, turmas, média geral, percentual de aprovados e gráficos comparativos gerados com Chart.js.
-- **Edição Direta de Resultados de Período:** Modo "Editar" onde o professor clica diretamente sobre a nota no período, altera o valor pelo tooltip e grava todas as mudanças pendentes em lote via `gravarResultadoPeriodoEmLista`. Alterações ainda não sincronizadas ficam salvas como rascunho local mínimo (identificadores e valores, sem nome/foto) em `chrome.storage.local`, são restauradas ao recarregar a página com marca visual de pendência e o aviso de alterações não salvas, e só saem do rascunho quando a API confirma a gravação; itens com erro continuam pendentes. O rascunho é descartado ao voltar ao valor original, na troca de professor/logout e quando não corresponde mais aos dados atuais (órfão ou conflito com valor oficial alterado por fora).
+- **Edição Direta de Resultados de Período:** Modo "Editar" onde o professor clica diretamente sobre a nota no período, altera o valor pelo tooltip e grava todas as mudanças pendentes em lote via `gravarResultadoPeriodoEmLista`. Alterações ainda não sincronizadas ficam salvas como rascunho local mínimo (identificadores e valores, sem nome/foto) em `chrome.storage.local`, são restauradas ao recarregar a página com marca visual de pendência e o aviso de alterações não salvas, e só saem do rascunho quando a API confirma a gravação; itens com erro continuam pendentes. O rascunho é descartado ao voltar ao valor original, na troca de professor/logout e quando não corresponde mais aos dados atuais (órfão ou conflito com valor oficial alterado por fora). Quando a API confirma a gravação, apenas os itens confirmados são refletidos no cache do dashboard (preservando o `fetchedAt` original), para recarregar a página já mostrar a nota nova sem precisar sincronizar; pendentes/com erro não entram no cache.
 - **Pré-visualização Oficial:** Consulta à API de cálculo de aproveitamentos da Procergs para conferir a consolidação antes do envio oficial.
 - **Exportação XLSX:** Gera arquivo Excel completo contendo uma aba por turma com formatação condicional brasileira.
 

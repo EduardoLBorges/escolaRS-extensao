@@ -4,7 +4,7 @@ Extensão para Google Chrome que permite **visualizar, filtrar, analisar e expor
 
 A ferramenta foi criada para **facilitar o trabalho de professores**, permitindo analisar rapidamente o desempenho das turmas e exportar dados organizados em planilhas.
 
-**Versão atual: 0.6.0**
+**Versão atual: 0.6.1**
 
 > Esta é a versão **release**, limitada ao dashboard de notas com edição de notas. Ela não inclui registro de chamadas, lançamento de avaliações por instrumento nem leitura óptica de gabaritos.
 
@@ -55,7 +55,7 @@ Os filtros funcionam em tempo real, facilitando a navegação em turmas grandes.
 
 ## Edição de Notas
 
-Ative **Editar** no menu do dashboard e clique em uma nota no período para alterá-la pelo tooltip. Notas regulares e de ER podem ser editadas; deixe o campo vazio para limpar a nota. Use **Salvar alterações** para enviar as mudanças ao EscolaRS. Alterações ainda não sincronizadas ficam guardadas como rascunho local mínimo e são restauradas como pendentes ao recarregar a página, até a gravação ser confirmada.
+Ative **Editar** no menu do dashboard e clique em uma nota no período para alterá-la pelo tooltip. Notas regulares e de ER podem ser editadas; deixe o campo vazio para limpar a nota. Use **Salvar alterações** para enviar as mudanças ao EscolaRS. Alterações ainda não sincronizadas ficam guardadas como rascunho local mínimo e são restauradas como pendentes ao recarregar a página, até a gravação ser confirmada. Depois de salvar, a nota confirmada já aparece ao recarregar a página, sem precisar sincronizar de novo.
 
 ---
 

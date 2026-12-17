@@ -4,6 +4,7 @@ let periodoEdicaoAtivo = false;
 const resultadosPeriodoAlterados = new Map();
 const resultadosPeriodoFalhas = new Map();
 const STORAGE_RESULTADOS_PERIODO_PENDENTES = 'escolaRsResultadosPeriodoPendentes';
+const STORAGE_DASHBOARD_CACHE = 'dashboardCache';
 
 const SELECTORS = {
   // Containers
@@ -170,6 +171,50 @@ async function removerRascunhosResultadosPeriodo() {
     await chrome.storage.local.remove(STORAGE_RESULTADOS_PERIODO_PENDENTES);
   } catch (error) {
     console.error('[Dashboard] Falha ao remover rascunhos locais de notas:', error);
+  }
+}
+
+/**
+ * Reflete no cache do dashboard apenas as alterações já confirmadas
+ * pela API. Sem isso, o reload monta a tela do cache antigo (ainda
+ * válido) e a nota salva só aparece após clicar em Sincronizar.
+ *
+ * Atualiza somente os itens confirmados localizados na cópia em
+ * cache, preservando o fetchedAt original; nunca grava o
+ * dashboardData inteiro da página, que pode conter rascunhos ainda
+ * não salvos. Sem cache ou sem localização, apenas loga: o
+ * salvamento na API já aconteceu e não deve ser desfeito por isto.
+ */
+async function atualizarCacheDashboardComConfirmados(alteracoesConfirmadas) {
+  if (!alteracoesConfirmadas?.length) return;
+  try {
+    const itens = alteracoesConfirmadas.map(alteracao =>
+      RascunhosPeriodo.serializarItem(alteracao));
+    const stored = await chrome.storage.local.get(STORAGE_DASHBOARD_CACHE);
+    const cache = stored[STORAGE_DASHBOARD_CACHE];
+    if (!cache?.data) {
+      console.info('[Dashboard] Sem cache para atualizar com as notas salvas.');
+      return;
+    }
+    if (cache.data.idRecHumano != null && dashboardData?.idRecHumano != null
+      && String(cache.data.idRecHumano) !== String(dashboardData.idRecHumano)) {
+      console.warn('[Dashboard] Cache pertence a outro professor; notas salvas não aplicadas ao cache.');
+      return;
+    }
+    const { atualizados, naoLocalizados } = RascunhosPeriodo.aplicarConfirmadosNoCache(
+      cache,
+      itens,
+      { calcularMediaFinal, encontrarNota: encontrarNotaCorrespondente }
+    );
+    if (atualizados > 0) {
+      // Mesmo objeto: fetchedAt continua o da sincronização original.
+      await chrome.storage.local.set({ [STORAGE_DASHBOARD_CACHE]: cache });
+    }
+    if (naoLocalizados > 0) {
+      console.warn(`[Dashboard] ${naoLocalizados} nota(s) salva(s) não localizada(s) no cache; sincronize para atualizar a tela.`);
+    }
+  } catch (error) {
+    console.error('[Dashboard] Falha ao atualizar o cache com as notas salvas:', error);
   }
 }
 
@@ -1219,6 +1264,7 @@ async function salvarResultadosPeriodoAlterados(e) {
   }
 
   let salvos = 0;
+  const confirmados = [];
   let pendentesPorErro = resultadosInvalidos.length;
   const errosSalvar = [...resultadosPeriodoFalhas.values()].map(({ alteracao, motivo, idArea }) =>
     `${alteracao.aluno.nome || alteracao.aluno.matricula} — ${alteracao.disciplina.nome || `disciplina ${alteracao.disciplina.id}`} (idArea ${idArea ?? 'ausente'}): ${motivo}`
@@ -1235,6 +1281,7 @@ async function salvarResultadosPeriodoAlterados(e) {
         resultadosPeriodoAlterados.delete(alteracao.key);
         resultadosPeriodoFalhas.delete(alteracao.key);
         aplicarNotaPendenteLocal(alteracao.aluno, alteracao.resultado, alteracao.aproveitamento);
+        confirmados.push(alteracao);
         salvos++;
       }
     } catch (error) {
@@ -1251,6 +1298,7 @@ async function salvarResultadosPeriodoAlterados(e) {
           alteracao.resultado.resultado = alteracao.aproveitamento;
           resultadosPeriodoAlterados.delete(alteracao.key);
           aplicarNotaPendenteLocal(alteracao.aluno, alteracao.resultado, alteracao.aproveitamento);
+          confirmados.push(alteracao);
           salvos++;
         } catch (erroIndividual) {
           console.error(`[Dashboard] Erro ao salvar nota de ${alteracao.aluno.nome || alteracao.aluno.matricula}, período ${alteracao.periodo}:`, erroIndividual);
@@ -1262,6 +1310,9 @@ async function salvarResultadosPeriodoAlterados(e) {
     }
   }
 
+  // Reflete os confirmados no cache para o reload não voltar à nota
+  // antiga; pendentes/com erro ficam fora do cache.
+  await atualizarCacheDashboardComConfirmados(confirmados);
   // Itens confirmados já saíram do mapa; o rascunho regravado contém
   // apenas o que continua pendente por erro, para sobreviver a um reload.
   await persistirRascunhosResultadosPeriodo();
@@ -1725,6 +1776,7 @@ async function salvarPreVisualizacaoDaTurma(disciplina, turmaId, button) {
   if (window.lucide) lucide.createIcons({ nodes: [button] });
 
   let salvos = 0;
+  const confirmados = [];
   const falhas = [];
   for (const lote of payloadPorPeriodo.values()) {
     try {
@@ -1735,6 +1787,7 @@ async function salvarPreVisualizacaoDaTurma(disciplina, turmaId, button) {
 
       for (const registro of lote) {
         const { aluno, resultado, item } = registro;
+        const resultadoOriginal = resultado.resultado ?? null;
         resultado.resultado = item.aproveitamento;
         let nota = (aluno.notas || []).find(n =>
           (n.trimestre || n.nomePeriodo) === resultado.nomePeriodo
@@ -1749,6 +1802,15 @@ async function salvarPreVisualizacaoDaTurma(disciplina, turmaId, button) {
         delete nota.isPreVisAdded;
         delete aluno.originalMediaFinal;
         aluno.mediaFinal = calcularMediaFinal(aluno.listaResultados || []);
+        confirmados.push({
+          key: chaveResultadoPeriodo(aluno, { id: disciplina.id, turmaId }, resultado),
+          aluno,
+          disciplina: { id: disciplina.id, turmaId, nome: disciplina.disciplina },
+          periodo: resultado.nomePeriodo,
+          resultado,
+          aproveitamento: item.aproveitamento,
+          resultadoOriginal,
+        });
         salvos++;
       }
     } catch (error) {
@@ -1757,6 +1819,9 @@ async function salvarPreVisualizacaoDaTurma(disciplina, turmaId, button) {
     }
   }
 
+  // Mesmo cuidado do modo edição: confirmados entram no cache para
+  // o reload não voltar às notas antigas.
+  await atualizarCacheDashboardComConfirmados(confirmados);
   renderApp();
   if (falhas.length) {
     showToast(`${salvos} nota(s) salva(s); houve falha em ${falhas.length} lote(s). ${falhas[0]}`, 'error');

@@ -1,5 +1,5 @@
 /**
- * Testes de escopo da release 0.6.0 (sem framework externo).
+ * Testes de escopo da release 0.6.1 (sem framework externo).
  *
  * Rodar com: node --test tests/release-escopo.test.js
  *
@@ -15,9 +15,9 @@ const ROOT = path.join(__dirname, '..');
 const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
 const exists = (rel) => fs.existsSync(path.join(ROOT, rel));
 
-test('release 0.6.0: manifest sem permissão de área de transferência', () => {
+test('release 0.6.1: manifest sem permissão de área de transferência', () => {
   const manifest = JSON.parse(read('manifest.json'));
-  assert.equal(manifest.version, '0.6.0');
+  assert.equal(manifest.version, '0.6.1');
   assert.ok(!manifest.permissions.includes('clipboardWrite'));
   assert.ok(!('web_accessible_resources' in manifest));
 });
@@ -84,7 +84,7 @@ test('edição de notas corrigida e rascunho continuam presentes', () => {
 test('README e documentação refletem versão e escopo da release', () => {
   for (const rel of ['README.md', 'DOCUMENTACAO.md']) {
     const doc = read(rel);
-    assert.ok(doc.includes('0.6.0'), rel);
+    assert.ok(doc.includes('0.6.1'), rel);
     assert.ok(!doc.includes('ui/chamada'), rel);
     assert.ok(!doc.includes('ui/avaliacoes'), rel);
     assert.ok(!doc.includes('ui/omr'), rel);
