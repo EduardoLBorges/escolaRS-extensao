@@ -337,6 +337,7 @@ A extensão disponibiliza quatro grandes módulos integrados em uma navegação 
 - **Dias Letivos Customizados:** Suporte à inclusão de sábados letivos (com indicação do dia da semana de referência para montagem dos horários) e remoção de feriados/recessos.
 - **Alunos Infrequentes:** Cadastro de alunos reincidentes em faltas; o sistema pré-marca falta automaticamente para eles nos novos registros de chamada da turma.
 - **Planos de Aula:** Gestão pedagógica de planos de aula por disciplina para agilizar o preenchimento dos conteúdos ministrados.
+- **Aulas Previstas e Dadas:** Modal acessado pelo botão **Aulas** no cabeçalho, com totais e relação por escola/turma/disciplina usando `qtAulasPrevistas` e `qtAulasExecutadas` de `listarEscolasDoProfessorEChamadas`, incluindo faltantes, percentual executado e grade semanal resumida de `listaAulasNaTurmaDisciplina` (dia, turno e períodos). Respostas/cache antigos sem esses campos exibem `—` sem quebrar a tela. No cartão da aula, o `class-meta` mostra a sigla do turno junto de cada período quando `siglaTurno` está disponível (ex.: `1º (M), 2º (M)`).
 
 ### 7.3. Gerenciamento de Avaliações em Massa (`ui/avaliacoes/`)
 - **DataGrid Nativo em Abas:** Permite lançar e editar notas diretamente por instrumento avaliativo (trabalhos, provas, seminários) com botão para preencher vazios com zero e salvar em lote.
@@ -395,6 +396,7 @@ escolaRS-extensao/
 │
 ├── utils/
 │   ├── aluno.js               # Funções de filtragem e tratamento de situação de alunos
+│   ├── aulasPrevistas.js      # Resumo de aulas previstas/dadas, grade semanal e turno
 │   ├── dom.js                 # Utilitário para criação dinâmica de elementos HTML (createEl)
 │   ├── filtroParser.js        # Analisador léxico e compilador de queries de busca
 │   ├── notas.js               # Regras pedagógicas, pesos trimestrais e cálculo de médias

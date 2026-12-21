@@ -58,6 +58,10 @@
           <button id="btnViewSchedule" class="btn btn-secondary btn-sm">
             <i data-lucide="calendar"></i> Horários
           </button>
+          <button id="btnAulasPrevistas" class="btn btn-secondary btn-sm" type="button"
+            title="Ver aulas previstas e dadas por turma">
+            <i data-lucide="list-checks"></i> Aulas
+          </button>
           <button id="btnInfrequentes" class="btn btn-secondary btn-sm">
             <i data-lucide="users"></i> Infrequentes
           </button>
@@ -144,6 +148,28 @@
 
             <div id="activeScheduleGridContainer">
               <!-- JS injeta visualização aqui -->
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Modal de Aulas Previstas e Dadas -->
+      <div id="aulasPrevistasModal" class="modal-overlay hidden">
+        <div class="modal-content aulas-previstas-modal" role="dialog" aria-modal="true"
+          aria-labelledby="aulasPrevistasTitle">
+          <div class="modal-header">
+            <h2 id="aulasPrevistasTitle" style="display:inline-flex;align-items:center;gap:8px;">
+              <i data-lucide="list-checks"></i> Aulas Previstas e Dadas
+            </h2>
+            <button id="btnCloseAulasPrevistasModal" class="btn-close" type="button"
+              aria-label="Fechar aulas previstas e dadas"><i data-lucide="x"></i></button>
+          </div>
+          <div class="modal-body">
+            <p class="aulas-previstas-intro">
+              Relação por turma e disciplina a partir dos dados sincronizados do EscolaRS.
+            </p>
+            <div id="aulasPrevistasContent">
+              <!-- JS injeta resumo e tabela aqui -->
             </div>
           </div>
         </div>
@@ -292,6 +318,7 @@
 
   <script src="../libs/lucide.min.js"></script>
   <script src="../../utils/dom.js"></script>
+  <script src="../../utils/aulasPrevistas.js"></script>
   <script src="../../auth/authStorage.js"></script>
   <script src="../../auth/authManager.js"></script>
   <script src="../../api/escolaRS.js"></script>
