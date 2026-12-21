@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Extensão EscolaRS",
-  "version": "0.5.3",
+  "version": "0.6.1",
   "icons": {
     "16": "images/icons/icon16.png",
     "48": "images/icons/icon48.png",
@@ -12,8 +12,7 @@
     "storage",
     "tabs",
     "notifications",
-    "webRequest",
-    "clipboardWrite"
+    "webRequest"
   ],
   "host_permissions": [
     "https://*.procergs.com.br/*",
@@ -36,16 +35,6 @@
         "content.js"
       ],
       "run_at": "document_idle"
-    }
-  ],
-  "web_accessible_resources": [
-    {
-      "resources": [
-        "ui/dashboard/dashboard.html"
-      ],
-      "matches": [
-        "<all_urls>"
-      ]
     }
   ]
 }
