@@ -1,0 +1,165 @@
+/* ========================================
+   DESIGN TOKENS — mesma paleta do Dashboard
+   ======================================== */
+:root {
+  --primary: #1F822B;
+  --primary-hover: #16611F;
+  --secondary: #AFE0A1;
+  --bg-color: #f4f7f6;
+  --surface: #ffffff;
+  --text-main: #1f2937;
+  --text-muted: #6b7280;
+  --border: #e2e8f0;
+  --radius-lg: 12px;
+  --radius-md: 8px;
+  --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.08);
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  background-color: var(--bg-color);
+  color: var(--text-main);
+  line-height: 1.5;
+  min-height: 100vh;
+}
+
+.conexao-container {
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 28px 16px;
+}
+
+.conexao-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-md);
+  max-width: 520px;
+  width: 100%;
+  padding: 36px 32px;
+  text-align: center;
+}
+
+.conexao-icone {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  background: var(--secondary);
+  color: var(--primary-hover);
+  margin-bottom: 16px;
+}
+
+.conexao-icone svg {
+  width: 28px;
+  height: 28px;
+}
+
+.conexao-card h1 {
+  font-size: 1.5rem;
+  font-weight: 700;
+  color: var(--primary);
+  letter-spacing: -0.025em;
+  margin-bottom: 12px;
+}
+
+.conexao-texto {
+  color: var(--text-muted);
+  font-size: 0.95rem;
+  margin-bottom: 12px;
+}
+
+.conexao-status {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 10px 14px;
+  margin: 20px 0;
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+
+.conexao-status-ponto {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #f59e0b;
+  flex-shrink: 0;
+}
+
+.conexao-status[data-state="conectado"] .conexao-status-ponto,
+.conexao-status[data-state="sessao-guardada"] .conexao-status-ponto {
+  background: var(--primary);
+}
+
+.conexao-acoes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  justify-content: center;
+}
+
+.btn-primario,
+.btn-secundario {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 18px;
+  border-radius: var(--radius-md);
+  font-family: inherit;
+  font-size: 0.95rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.btn-primario {
+  background: var(--primary);
+  border: 1px solid var(--primary);
+  color: #ffffff;
+}
+
+.btn-primario:hover:not(:disabled) {
+  background: var(--primary-hover);
+}
+
+.btn-secundario {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--text-main);
+}
+
+.btn-primario[hidden],
+.btn-secundario[hidden] {
+  display: none;
+}
+
+.btn-primario:disabled,
+.btn-secundario:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.btn-primario svg,
+.btn-secundario svg {
+  width: 18px;
+  height: 18px;
+}
+
+.conexao-nota {
+  color: var(--text-muted);
+  font-size: 0.8rem;
+  margin-top: 20px;
+}

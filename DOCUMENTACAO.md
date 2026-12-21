@@ -187,6 +187,12 @@ sequenceDiagram
 - **Troca de professor e logout:** quando o `nrDoc` muda, access token, refresh token, `client_id` e cache do dashboard do professor anterior são limpos antes de guardar os dados novos. Se o documento for removido (logout detectável), a limpeza inclui o próprio `nrDoc`.
 - **Limitação honesta da criptografia:** ela protege contra a leitura direta dos arquivos do perfil do Chrome (cópia da pasta, backup, outro programa lendo o disco). Ela **não** protege contra código malicioso executando dentro da própria extensão ou contra alguém usando o navegador já aberto e autenticado — nesses casos, a chave pode ser usada para descriptografar, ainda que não possa ser exportada.
 
+### 3.4. Primeira abertura (tela de conexão)
+
+Na primeira abertura não há access token, refresh token nem `nrDoc` guardados, e a extensão não faz login por conta própria: ela captura a sessão de um login feito no portal. Ao clicar no ícone, o service worker consulta o status (`auth/authStatus.js`, só booleanos): havendo access token válido ou refresh guardado utilizável, segue o fluxo normal até o dashboard; sem nenhum dos dois, abre a tela de conexão (`ui/conexao/`), que explica o passo, mostra o estado da espera e tem o botão **Abrir portal EscolaRS**.
+
+O botão reaproveita uma aba já aberta do portal/SOE — focando e **recarregando** essa aba, porque aba aberta antes da instalação não tem o content script injetado — ou abre uma aba nova. A tela de conexão espera a captura completa (access token + `nrDoc`) sem timeout curto e redireciona sozinha para o dashboard. O content script também recaptura em `pageshow` e ao focar a janela, e o fallback em popup só conclui quando token novo e documento estiverem presentes, sem a antiga conclusão só com token após 2 segundos.
+
 ---
 
 ## 4. Integração com a API do EscolaRS

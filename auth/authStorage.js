@@ -238,6 +238,18 @@ const AuthStorage = (() => {
     }
   }
 
+  /**
+   * Diz se há refresh token guardado dentro do prazo, sem
+   * descriptografar nem devolver o valor. Serve para a decisão de
+   * primeira abertura e para o status exibido às páginas da extensão.
+   */
+  async function hasUsableRefreshToken() {
+    await migrateLegacyStorage();
+    const stored = await localGet(ENCRYPTED_REFRESH_TOKEN_KEY);
+    const record = stored[ENCRYPTED_REFRESH_TOKEN_KEY];
+    return Boolean(record) && !isRefreshRecordExpired(record);
+  }
+
   // ─── client_id e documento ───────────────────────────────────────────────
 
   async function setClientId(clientId) {
@@ -344,6 +356,7 @@ const AuthStorage = (() => {
     clearAccessToken,
     setRefreshToken,
     getRefreshToken,
+    hasUsableRefreshToken,
     setClientId,
     getClientId,
     getDocumentNumber,
