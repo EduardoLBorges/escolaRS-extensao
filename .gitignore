@@ -2,4 +2,5 @@ tests/*
 !tests/auth-v2.test.js
 !tests/dashboard-rascunhos.test.js
 !tests/auth-status.test.js
+!tests/chamada-aulas.test.js
 amostra/
