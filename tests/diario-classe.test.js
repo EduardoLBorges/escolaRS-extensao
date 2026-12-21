@@ -184,6 +184,17 @@ test('normaliza períodos e professores tolerando resposta incompleta', () => {
     [...periodos.map(p => [p.idPeriodoAval, p.descricao])],
     [[40, '1° Trim'], [41, 'Período 41']]
   );
+  const trimestres = DiarioClasse.normalizarPeriodos({
+    listaPeriodos: [
+      { idPeriodoAval: 9, descricao: '' },
+      { idPeriodoAval: 10, descricao: 'Período 10' },
+      { idPeriodoAval: 11, descricao: '11' },
+    ],
+  });
+  assert.deepEqual(
+    [...trimestres.map(p => p.descricao)],
+    ['1º Trimestre', '2º Trimestre', '3º Trimestre']
+  );
   assert.deepEqual([...DiarioClasse.normalizarPeriodos(null)], []);
   assert.deepEqual([...DiarioClasse.normalizarPeriodos({})], []);
 

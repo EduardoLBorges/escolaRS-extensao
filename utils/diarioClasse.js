@@ -75,9 +75,20 @@ const DiarioClasse = (() => {
       const id = String(periodo.idPeriodoAval);
       if (vistos.has(id)) continue;
       vistos.add(id);
+      // Na rede estadual, os períodos de avaliação 9, 10 e 11 são o
+      // 1º, 2º e 3º trimestres; quando a API não traz uma descrição
+      // própria, mostrar o trimestre em vez do código interno.
+      const trimestres = { 9: '1º Trimestre', 10: '2º Trimestre', 11: '3º Trimestre' };
+      const descricaoApi = String(periodo.descricao || '').trim();
+      const descricaoGenerica = !descricaoApi ||
+        descricaoApi === id ||
+        descricaoApi.toLowerCase() === `período ${id}` ||
+        descricaoApi.toLowerCase() === `periodo ${id}`;
       periodos.push({
         idPeriodoAval: periodo.idPeriodoAval,
-        descricao: String(periodo.descricao || '').trim() || `Período ${id}`,
+        descricao: descricaoGenerica
+          ? (trimestres[id] || `Período ${id}`)
+          : descricaoApi,
       });
     }
     return periodos;
