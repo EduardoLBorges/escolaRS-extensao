@@ -301,13 +301,107 @@ test('lista turmas/disciplinas dos dados sincronizados sem duplicar', () => {
   assert.deepEqual([...DiarioClasse.listarTurmasDisciplinas(null)], []);
 });
 
+test('trimestre atual estimado pela data segue a heurística do ano letivo', () => {
+  const DiarioClasse = loadDiarioClasse();
+  const em = (mes) => DiarioClasse.periodoAtualPorData(new Date(2026, mes - 1, 15));
+
+  assert.equal(em(1), 9);
+  assert.equal(em(2), 9);
+  assert.equal(em(5), 9);
+  assert.equal(em(6), 10);
+  assert.equal(em(9), 10);
+  assert.equal(em(10), 11);
+  assert.equal(em(12), 11);
+});
+
+test('período padrão: lembrado vence, depois trimestre atual, depois o primeiro', () => {
+  const DiarioClasse = loadDiarioClasse();
+  const periodos = [
+    { idPeriodoAval: 9, descricao: '1º Trimestre' },
+    { idPeriodoAval: 10, descricao: '2º Trimestre' },
+    { idPeriodoAval: 11, descricao: '3º Trimestre' },
+  ];
+  const outubro = new Date(2026, 9, 15);
+
+  assert.equal(
+    DiarioClasse.escolherPeriodoPadrao(periodos, { idLembrado: 9, data: outubro }).idPeriodoAval, 9);
+  assert.equal(
+    DiarioClasse.escolherPeriodoPadrao(periodos, { data: outubro }).idPeriodoAval, 11);
+  assert.equal(
+    DiarioClasse.escolherPeriodoPadrao(periodos, { idLembrado: 99, data: outubro }).idPeriodoAval, 11);
+  assert.equal(
+    DiarioClasse.escolherPeriodoPadrao([{ idPeriodoAval: 40, descricao: 'Único' }], { data: outubro })
+      .idPeriodoAval, 40);
+  assert.equal(DiarioClasse.escolherPeriodoPadrao([], { data: outubro }), null);
+  assert.equal(DiarioClasse.escolherPeriodoPadrao(null), null);
+});
+
+test('resumo do modal e contagem de seções', () => {
+  const DiarioClasse = loadDiarioClasse();
+
+  assert.equal(
+    DiarioClasse.contarSecoes({ chamada: true, registros: true, aproveitamentos: true }), 3);
+  assert.equal(DiarioClasse.contarSecoes({ chamada: true }), 1);
+  assert.equal(DiarioClasse.contarSecoes({}), 0);
+  assert.equal(DiarioClasse.contarSecoes(null), 0);
+
+  assert.equal(
+    DiarioClasse.montarResumoDiario({
+      turmaNome: '101M',
+      disciplinaNome: 'Física',
+      periodoDescricao: '2º Trimestre',
+      secoes: { chamada: true, registros: true, aproveitamentos: true },
+    }),
+    '101M · Física · 2º Trimestre · 3 seções'
+  );
+  assert.equal(
+    DiarioClasse.montarResumoDiario({
+      turmaNome: '101M',
+      secoes: { chamada: true },
+    }),
+    '101M · 1 seção'
+  );
+  assert.equal(DiarioClasse.montarResumoDiario({}), '');
+  assert.equal(DiarioClasse.montarResumoDiario(), '');
+});
+
+test('preferência lembrada é saneada antes de restaurar o modal', () => {
+  const DiarioClasse = loadDiarioClasse();
+
+  const preferencia = DiarioClasse.normalizarPreferenciaDiario({
+    turmaId: 10,
+    disciplinaId: 20,
+    idPeriodoAval: 10,
+    secoes: { chamada: true, registros: false, aproveitamentos: 1 },
+    nomeAluno: 'não deve voltar',
+  });
+  assert.deepEqual(
+    { ...preferencia, secoes: { ...preferencia.secoes } },
+    {
+      turmaId: 10,
+      disciplinaId: 20,
+      idPeriodoAval: 10,
+      secoes: { chamada: true, registros: false, aproveitamentos: true },
+    }
+  );
+  assert.deepEqual(
+    { ...DiarioClasse.normalizarPreferenciaDiario({}) },
+    { turmaId: null, disciplinaId: null, idPeriodoAval: null, secoes: null }
+  );
+  assert.equal(DiarioClasse.normalizarPreferenciaDiario(null), null);
+  assert.equal(DiarioClasse.normalizarPreferenciaDiario('texto'), null);
+  assert.equal(DiarioClasse.normalizarPreferenciaDiario([1, 2]), null);
+});
+
 test('modal do diário existe na tela de chamada com seções marcadas', () => {
   const html = fs.readFileSync(path.join(ROOT, 'ui/chamada/chamada.html'), 'utf8');
 
   assert.match(html, /id="btnDiarioClasse"/);
   assert.match(html, /id="diarioClasseModal"/);
   assert.match(html, /id="diarioTurmaDisciplina"/);
-  assert.match(html, /id="diarioPeriodo"/);
+  assert.match(html, /id="diarioPeriodo" class="diario-classe-periodos" role="radiogroup"/);
+  assert.match(html, /id="diarioClasseResumo"/);
+  assert.match(html, /id="btnGerarTodosDiarioClasse"/);
   assert.match(html, /id="diarioSecaoChamada" checked/);
   assert.match(html, /id="diarioSecaoRegistros" checked/);
   assert.match(html, /id="diarioSecaoAproveitamentos" checked/);

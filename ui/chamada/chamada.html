@@ -203,8 +203,9 @@
               <select id="diarioProfessor" class="form-control"></select>
             </div>
             <div class="form-group">
-              <label for="diarioPeriodo">Período</label>
-              <select id="diarioPeriodo" class="form-control"></select>
+              <label id="diarioPeriodoLabel">Período</label>
+              <div id="diarioPeriodo" class="diario-classe-periodos" role="radiogroup"
+                aria-labelledby="diarioPeriodoLabel"></div>
             </div>
             <div class="form-group">
               <label>Seções do diário</label>
@@ -220,9 +221,13 @@
                 </label>
               </div>
             </div>
+            <p id="diarioClasseResumo" class="diario-classe-resumo hidden"></p>
             <p id="diarioClasseStatus" class="diario-classe-status hidden" role="status" aria-live="polite"></p>
             <div class="diario-classe-actions">
               <button id="btnCancelarDiarioClasse" class="btn btn-secondary" type="button">Cancelar</button>
+              <button id="btnGerarTodosDiarioClasse" class="btn btn-secondary" type="button">
+                <i data-lucide="files"></i> Gerar todos os trimestres
+              </button>
               <button id="btnGerarDiarioClasse" class="btn btn-success" type="button">
                 <i data-lucide="download"></i> Gerar
               </button>

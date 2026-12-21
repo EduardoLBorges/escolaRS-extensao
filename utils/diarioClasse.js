@@ -94,6 +94,83 @@ const DiarioClasse = (() => {
     return periodos;
   }
 
+  /**
+   * Trimestre "atual" estimado pela data, para pré-selecionar o chip do
+   * período (ids 9/10/11 = 1º/2º/3º trimestres). Heurística simples do
+   * ano letivo: janeiro a maio → 1º (9), junho a setembro → 2º (10) e
+   * outubro a dezembro → 3º (11). É só um padrão inicial: o professor
+   * pode trocar o chip antes de gerar.
+   */
+  function periodoAtualPorData(data = new Date()) {
+    const mes = data && typeof data.getMonth === 'function' &&
+        !Number.isNaN(data.getTime())
+      ? data.getMonth() + 1
+      : new Date().getMonth() + 1;
+    if (mes >= 10) return 11;
+    if (mes >= 6) return 10;
+    return 9;
+  }
+
+  /**
+   * Período pré-selecionado ao carregar os chips: a última escolha
+   * lembrada vence; sem ela, o trimestre atual estimado pela data; sem
+   * nenhum dos dois na lista, o primeiro período. Devolve o objeto do
+   * período ou null se a lista estiver vazia.
+   */
+  function escolherPeriodoPadrao(periodos, { idLembrado, data } = {}) {
+    const lista = Array.isArray(periodos) ? periodos : [];
+    if (lista.length === 0) return null;
+    if (idValido(idLembrado)) {
+      const lembrado = lista.find(p => String(p.idPeriodoAval) === String(idLembrado));
+      if (lembrado) return lembrado;
+    }
+    const atual = periodoAtualPorData(data);
+    return lista.find(p => String(p.idPeriodoAval) === String(atual)) || lista[0];
+  }
+
+  /** Quantas seções do diário estão marcadas (0 a 3). */
+  function contarSecoes(secoes) {
+    if (!secoes || typeof secoes !== 'object') return 0;
+    return ['chamada', 'registros', 'aproveitamentos']
+      .filter(chave => Boolean(secoes[chave])).length;
+  }
+
+  /**
+   * Linha discreta de conferência do modal:
+   * "Turma · Disciplina · Período · 3 seções". Partes ausentes são
+   * omitidas; sem nada, devolve ''.
+   */
+  function montarResumoDiario({ turmaNome, disciplinaNome, periodoDescricao, secoes } = {}) {
+    const partes = [turmaNome, disciplinaNome, periodoDescricao]
+      .map(parte => String(parte || '').trim())
+      .filter(Boolean);
+    const total = contarSecoes(secoes);
+    if (total > 0) partes.push(total === 1 ? '1 seção' : `${total} seções`);
+    return partes.join(' · ');
+  }
+
+  /**
+   * Saneia a última escolha salva em chrome.storage.local antes de
+   * restaurar o modal. Só ids e booleanos das seções; qualquer formato
+   * inesperado vira null (modal abre com os padrões).
+   */
+  function normalizarPreferenciaDiario(valor) {
+    if (!valor || typeof valor !== 'object' || Array.isArray(valor)) return null;
+    const secoes = valor.secoes && typeof valor.secoes === 'object'
+      ? {
+        chamada: Boolean(valor.secoes.chamada),
+        registros: Boolean(valor.secoes.registros),
+        aproveitamentos: Boolean(valor.secoes.aproveitamentos),
+      }
+      : null;
+    return {
+      turmaId: idValido(valor.turmaId) ? valor.turmaId : null,
+      disciplinaId: idValido(valor.disciplinaId) ? valor.disciplinaId : null,
+      idPeriodoAval: idValido(valor.idPeriodoAval) ? valor.idPeriodoAval : null,
+      secoes,
+    };
+  }
+
   function normalizarProfessores(resposta) {
     const lista = Array.isArray(resposta?.listaProfessores) ? resposta.listaProfessores : [];
     const vistos = new Set();
@@ -235,6 +312,11 @@ const DiarioClasse = (() => {
     montarEndpointGerar,
     formatarDataApp,
     normalizarPeriodos,
+    periodoAtualPorData,
+    escolherPeriodoPadrao,
+    contarSecoes,
+    montarResumoDiario,
+    normalizarPreferenciaDiario,
     normalizarProfessores,
     escolherProfessor,
     interpretarResposta,

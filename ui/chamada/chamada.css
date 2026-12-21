@@ -803,6 +803,62 @@ header h1 {
   margin-bottom: 18px;
 }
 
+.diario-classe-periodos {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.diario-classe-periodo-chip {
+  padding: 7px 14px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-main);
+  font-family: inherit;
+  font-size: 0.9rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.diario-classe-periodo-chip:hover:not(:disabled) {
+  border-color: var(--primary);
+  transform: translateY(-1px);
+}
+
+.diario-classe-periodo-chip.selecionado {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: white;
+}
+
+.diario-classe-periodo-chip:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+.diario-classe-periodo-chip:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.diario-classe-resumo {
+  color: var(--text-muted);
+  font-size: 0.85rem;
+  margin-bottom: 14px;
+}
+
+.diario-classe-spinner {
+  width: 14px;
+  height: 14px;
+  border: 2px solid rgba(255, 255, 255, 0.45);
+  border-top-color: white;
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+  flex-shrink: 0;
+}
+
 .diario-classe-secoes {
   display: flex;
   flex-wrap: wrap;
@@ -843,6 +899,7 @@ header h1 {
 
 .diario-classe-actions {
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
   gap: 10px;
 }
