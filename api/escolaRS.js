@@ -73,6 +73,8 @@ const ALLOWED_ENDPOINT_PATTERNS = [
   /^gerarXls\/[^/]+\/[^/]+\/[^/]+\/[^/]+$/,
   /^listarAproveitamentosInstrumento\/[^/]+$/,
   /^v2\/calcularAproveitamentos\/professor\/[^/]+\/turma\/[^/]+\/disciplina\/[^/]+\/periodo\/[^/]+\/area\/false$/,
+  /^v2\/listaPeriodosTurma\/[^/]+\/[^/]+\/[^/]+$/,
+  /^gerarDiarios\/[^/]+\/[^/]+\/[^/]+\/[^/]+\/(?:true|false)\/(?:true|false)\/(?:true|false)$/,
 ];
 
 function isAllowedEscolaRsEndpoint(endpoint) {
@@ -398,4 +400,35 @@ async function gravarResultadoPeriodoEmLista(payload) {
     body,
     headers: { 'date-app': dataApp }
   });
+}
+
+// ─── Diário de Classe ────────────────────────────────────────────────────────
+//
+// Mesmas rotas da tela "Diário de Classe" do portal. A montagem/validação
+// dos endpoints fica em utils/diarioClasse.js (DiarioClasse), que a página
+// de chamada carrega antes deste módulo; as funções abaixo só são chamadas
+// de lá. O portal envia o header Date-App nessas rotas, além do Bearer e
+// do Content-Type JSON que fetchEscolaRS já aplica.
+
+async function listarPeriodosTurmaDiario(turmaId, discId, idRecHumano) {
+  const endpoint = DiarioClasse.montarEndpointPeriodos(turmaId, discId, idRecHumano);
+  return fetchEscolaRS(endpoint, {
+    headers: { 'Date-App': DiarioClasse.formatarDataApp() },
+  });
+}
+
+/**
+ * Gera o PDF do diário de classe de uma turma/disciplina/período.
+ *
+ * @param {Object} opcoes - { turmaId, disciplinaId, idRecHumano,
+ *   idPeriodoAval, chamada, registros, aproveitamentos } — os três últimos
+ *   são booleanos das seções incluídas no diário.
+ * @returns {Promise<Object>} { falhou, mensagem, pdf } com pdf em base64.
+ */
+async function gerarDiarioClasse(opcoes) {
+  const endpoint = DiarioClasse.montarEndpointGerar(opcoes);
+  // A geração do PDF pode demorar mais que uma chamada comum.
+  return fetchEscolaRS(endpoint, {
+    headers: { 'Date-App': DiarioClasse.formatarDataApp() },
+  }, 120000);
 }

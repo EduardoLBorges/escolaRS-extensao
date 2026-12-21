@@ -62,6 +62,10 @@
             title="Ver aulas previstas e dadas por turma">
             <i data-lucide="list-checks"></i> Aulas
           </button>
+          <button id="btnDiarioClasse" class="btn btn-secondary btn-sm" type="button"
+            title="Gerar o diário de classe em PDF">
+            <i data-lucide="file-text"></i> Diário
+          </button>
           <button id="btnInfrequentes" class="btn btn-secondary btn-sm">
             <i data-lucide="users"></i> Infrequentes
           </button>
@@ -170,6 +174,58 @@
             </p>
             <div id="aulasPrevistasContent">
               <!-- JS injeta resumo e tabela aqui -->
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Modal de Geração do Diário de Classe -->
+      <div id="diarioClasseModal" class="modal-overlay hidden">
+        <div class="modal-content diario-classe-modal" role="dialog" aria-modal="true"
+          aria-labelledby="diarioClasseTitle">
+          <div class="modal-header">
+            <h2 id="diarioClasseTitle" style="display:inline-flex;align-items:center;gap:8px;">
+              <i data-lucide="file-text"></i> Diário de Classe
+            </h2>
+            <button id="btnCloseDiarioClasseModal" class="btn-close" type="button"
+              aria-label="Fechar diário de classe"><i data-lucide="x"></i></button>
+          </div>
+          <div class="modal-body">
+            <p class="diario-classe-intro">
+              Gera o PDF do diário de classe da turma/disciplina, igual ao portal EscolaRS.
+            </p>
+            <div class="form-group">
+              <label for="diarioTurmaDisciplina">Turma / Disciplina</label>
+              <select id="diarioTurmaDisciplina" class="form-control"></select>
+            </div>
+            <div class="form-group hidden" id="diarioProfessorGroup">
+              <label for="diarioProfessor">Professor</label>
+              <select id="diarioProfessor" class="form-control"></select>
+            </div>
+            <div class="form-group">
+              <label for="diarioPeriodo">Período</label>
+              <select id="diarioPeriodo" class="form-control"></select>
+            </div>
+            <div class="form-group">
+              <label>Seções do diário</label>
+              <div class="diario-classe-secoes">
+                <label class="diario-classe-secao">
+                  <input type="checkbox" id="diarioSecaoChamada" checked> Chamada
+                </label>
+                <label class="diario-classe-secao">
+                  <input type="checkbox" id="diarioSecaoRegistros" checked> Registros diários
+                </label>
+                <label class="diario-classe-secao">
+                  <input type="checkbox" id="diarioSecaoAproveitamentos" checked> Aproveitamentos
+                </label>
+              </div>
+            </div>
+            <p id="diarioClasseStatus" class="diario-classe-status hidden" role="status" aria-live="polite"></p>
+            <div class="diario-classe-actions">
+              <button id="btnCancelarDiarioClasse" class="btn btn-secondary" type="button">Cancelar</button>
+              <button id="btnGerarDiarioClasse" class="btn btn-success" type="button">
+                <i data-lucide="download"></i> Gerar
+              </button>
             </div>
           </div>
         </div>
@@ -319,6 +375,7 @@
   <script src="../libs/lucide.min.js"></script>
   <script src="../../utils/dom.js"></script>
   <script src="../../utils/aulasPrevistas.js"></script>
+  <script src="../../utils/diarioClasse.js"></script>
   <script src="../../auth/authStorage.js"></script>
   <script src="../../auth/authManager.js"></script>
   <script src="../../api/escolaRS.js"></script>
