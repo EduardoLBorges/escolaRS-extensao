@@ -862,16 +862,55 @@ header h1 {
 .diario-classe-secoes {
   display: flex;
   flex-wrap: wrap;
-  gap: 10px 22px;
+  gap: 8px;
 }
 
+/* Seções com a mesma estética dos chips de trimestre: o checkbox fica
+   oculto (mas focável) e o rótulo inteiro vira o chip. */
 .diario-classe-secao {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
-  font-size: 0.95rem;
-  font-weight: 500;
+  padding: 7px 14px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-main);
+  font-size: 0.9rem;
+  font-weight: 600;
   cursor: pointer;
+  transition: all 0.2s ease;
+  user-select: none;
+}
+
+.diario-classe-secao:hover {
+  border-color: var(--primary);
+  transform: translateY(-1px);
+}
+
+.diario-classe-secao:has(input:checked) {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: white;
+}
+
+.diario-classe-secao:has(input:focus-visible) {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+.diario-classe-secao:has(input:disabled) {
+  opacity: 0.6;
+  cursor: not-allowed;
+  transform: none;
+}
+
+.diario-classe-secao input[type="checkbox"] {
+  position: absolute;
+  opacity: 0;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  pointer-events: none;
 }
 
 .diario-classe-status {
