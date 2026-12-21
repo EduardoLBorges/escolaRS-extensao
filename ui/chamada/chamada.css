@@ -117,6 +117,8 @@ header h1 {
 .secondary-actions {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   gap: 6px;
 }
 
@@ -654,6 +656,140 @@ header h1 {
 .class-meta {
   font-size: 0.85rem;
   color: var(--text-muted);
+}
+
+/* Modal de aulas previstas e dadas */
+.aulas-previstas-modal {
+  max-width: 980px;
+  width: 95vw;
+}
+
+.aulas-previstas-intro {
+  color: #64748b;
+  margin-bottom: 18px;
+}
+
+.aulas-previstas-summary {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 22px;
+}
+
+.aulas-previstas-summary-card {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: #fdfdfd;
+  padding: 14px;
+}
+
+.aulas-previstas-summary-label {
+  display: block;
+  color: var(--text-muted);
+  font-size: 0.78rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  margin-bottom: 4px;
+}
+
+.aulas-previstas-summary-value {
+  display: block;
+  color: var(--primary-hover);
+  font-size: 1.45rem;
+  font-weight: 700;
+  line-height: 1.15;
+}
+
+.aulas-previstas-escola {
+  margin-bottom: 24px;
+}
+
+.aulas-previstas-escola h3 {
+  color: #334155;
+  font-size: 1.05rem;
+  margin-bottom: 10px;
+  padding-bottom: 5px;
+  border-bottom: 2px solid #e2e8f0;
+}
+
+.aulas-previstas-table-wrap {
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+}
+
+.aulas-previstas-table {
+  width: 100%;
+  min-width: 760px;
+  border-collapse: collapse;
+  background: var(--surface);
+}
+
+.aulas-previstas-table th,
+.aulas-previstas-table td {
+  border-bottom: 1px solid var(--border);
+  padding: 10px;
+  text-align: left;
+  vertical-align: middle;
+}
+
+.aulas-previstas-table th {
+  background: #f8fafc;
+  color: #64748b;
+  font-size: 0.78rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.aulas-previstas-table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.aulas-previstas-table .aulas-numero {
+  text-align: center;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.aulas-previstas-turma {
+  font-weight: 600;
+  color: var(--text-main);
+}
+
+.aulas-previstas-disciplina,
+.aulas-previstas-grade {
+  color: var(--text-muted);
+  font-size: 0.85rem;
+}
+
+.aulas-previstas-progress {
+  min-width: 130px;
+}
+
+.aulas-previstas-progress-label {
+  display: block;
+  font-weight: 600;
+  margin-bottom: 5px;
+}
+
+.aulas-previstas-progress-bar {
+  height: 8px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: #e2e8f0;
+}
+
+.aulas-previstas-progress-fill {
+  height: 100%;
+  border-radius: inherit;
+  background: var(--primary);
+}
+
+@media (max-width: 720px) {
+  .aulas-previstas-summary {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 .form-group {

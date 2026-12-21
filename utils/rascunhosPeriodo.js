@@ -152,13 +152,72 @@ const RascunhosPeriodo = (() => {
     return 'conflito';
   }
 
+  /**
+   * Aplica no cache do dashboard apenas itens já confirmados pela API,
+   * para o reload seguinte não montar a tela com a nota antiga.
+   *
+   * Muta somente os aluno/resultado localizados na cópia em cache:
+   * atualiza resultado.resultado, a nota correspondente em aluno.notas
+   * e a mediaFinal recalculada. Não toca em fetchedAt (o restante dos
+   * dados continua sendo daquela sincronização) nem grava alterações
+   * pendentes/com erro, que simplesmente não devem vir nesta lista.
+   *
+   * opcoes.encontrarNota(aluno, resultado) e
+   * opcoes.calcularMediaFinal(listaResultados) vêm da página, que já
+   * conhece essas regras; sem elas, só resultado.resultado é atualizado.
+   *
+   * Retorna { atualizados, naoLocalizados } sem lançar em cache
+   * ausente/inválido ou item órfão.
+   */
+  function aplicarConfirmadosNoCache(cache, itens, opcoes = {}) {
+    const lista = Array.isArray(itens) ? itens : [];
+    const resumo = { atualizados: 0, naoLocalizados: 0 };
+    if (!cache || typeof cache !== 'object' || !cache.data || lista.length === 0) {
+      resumo.naoLocalizados = lista.length;
+      return resumo;
+    }
+
+    for (const item of lista) {
+      const localizado = item ? localizar(cache.data, item) : null;
+      if (!localizado) {
+        resumo.naoLocalizados++;
+        continue;
+      }
+      const { aluno, resultado } = localizado;
+      const aproveitamento = normalizarValor(item.aproveitamento);
+      resultado.resultado = aproveitamento;
+
+      const nota = typeof opcoes.encontrarNota === 'function'
+        ? opcoes.encontrarNota(aluno, resultado)
+        : null;
+      if (nota) {
+        nota.nota = aproveitamento == null
+          ? null
+          : String(aproveitamento).replace('.', ',');
+        if ('resultado' in nota) nota.resultado = aproveitamento;
+        // Valor confirmado é oficial: marcadores de pré-visualização
+        // não devem fazer a tela reverter a nota depois.
+        delete nota.originalNota;
+        delete nota.isPreVisAdded;
+      }
+
+      if (typeof opcoes.calcularMediaFinal === 'function') {
+        aluno.mediaFinal = opcoes.calcularMediaFinal(aluno.listaResultados || []);
+      }
+      resumo.atualizados++;
+    }
+    return resumo;
+  }
+
   return Object.freeze({
     VERSAO,
     chave,
+    serializarItem,
     criarPayload,
     validarPayload,
     localizar,
     classificar,
+    aplicarConfirmadosNoCache,
     valoresIguais,
     normalizarValor,
   });
