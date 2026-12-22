@@ -1129,6 +1129,14 @@ window.confirmExtraClass = (dataStr, isoDate) => {
   }
 }
 
+function formatarDataCard(isoDate) {
+  const data = new Date(`${isoDate}T12:00:00`);
+  if (Number.isNaN(data.getTime())) return isoDate || '';
+  const diaSemana = data.toLocaleDateString('pt-BR', { weekday: 'short' }).replace('.', '');
+  const dataFormatada = data.toLocaleDateString('pt-BR');
+  return `${diaSemana}, ${dataFormatada}`;
+}
+
 function createClassForm(aulaConfig, dataStr, index, isoDate) {
   const div = document.createElement('div');
   div.className = 'class-card';
@@ -1294,7 +1302,7 @@ function createClassForm(aulaConfig, dataStr, index, isoDate) {
     <div class="class-header" style="justify-content: flex-start; align-items: center; gap: 10px;">
       <div style="flex-grow: 1;">
         <h3 class="class-title">${escapeHtml(turma.nome)} - ${escapeHtml(disciplina.nome)}${RegistroConteudo.chamadaSemRegistro(chamadaExistente) ? '<span class="sem-registro-badge" title="Aula salva sem registro de habilidades">Sem registro</span>' : ''}</h3>
-        <p class="class-meta">${escapeHtml(escolaNome)} • ${qtPeriodos} Período(s): ${escapeHtml(AulasPrevistas.formatarPeriodosComTurno(periodos, periodosDetalhes, turno))}</p>
+        <p class="class-meta">${escapeHtml(formatarDataCard(isoDate))} • ${escapeHtml(escolaNome)} • ${qtPeriodos} Período(s): ${escapeHtml(AulasPrevistas.formatarPeriodosComTurno(periodos, periodosDetalhes, turno))}</p>
       </div>
       <div class="dropdown" style="position: relative;">
         <button type="button" class="btn-icon dropdown-toggle" title="Opções" style="background:transparent; border:none; color:var(--text-muted);">
