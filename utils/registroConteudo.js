@@ -64,6 +64,102 @@ const RegistroConteudo = (() => {
     ).length;
   }
 
+  function periodosDaChamada(disciplina, chamada, isoDate) {
+    // A grade semanal traz os períodos reais daquela turma/disciplina
+    // naquele dia da semana (diaSemana 1 = domingo, como no restante
+    // da tela de chamadas). Sem grade correspondente (aula extra, por
+    // exemplo), cai para a quantidade salva na chamada: 1..qtPeriodos.
+    const data = new Date(`${isoDate}T12:00:00Z`);
+    const diaSemana = Number.isNaN(data.getTime()) ? null : data.getUTCDay() + 1;
+    const grade = Array.isArray(disciplina?.listaAulasNaTurmaDisciplina)
+      ? disciplina.listaAulasNaTurmaDisciplina
+      : [];
+    const doDia = grade.filter(aula => Number(aula?.diaSemana) === diaSemana);
+    const periodosGrade = [...new Set(doDia
+      .map(aula => Number(aula?.periodoAula))
+      .filter(periodo => Number.isFinite(periodo) && periodo > 0))]
+      .sort((a, b) => a - b);
+    const turno = doDia.find(aula => aula?.siglaTurno)?.siglaTurno || null;
+
+    if (periodosGrade.length > 0) {
+      return { periodos: periodosGrade, turno };
+    }
+    const qtPeriodos = Number(chamada?.qtPeriodos);
+    const total = Number.isFinite(qtPeriodos) && qtPeriodos > 0 ? Math.trunc(qtPeriodos) : 1;
+    return {
+      periodos: Array.from({ length: total }, (_, indice) => indice + 1),
+      turno,
+    };
+  }
+
+  /**
+   * Todas as aulas sem registro dos dados sincronizados, de todas as
+   * escolas/turmas/disciplinas e de todo o período disponível.
+   *
+   * `ignorados` segue o formato da tela: { 'yyyy-mm-dd': ['turmaId-disciplinaId'] }.
+   * Aulas ignoradas ficam fora, como nas demais visões. Duplicidades da
+   * mesma turma/disciplina/data contam uma vez só.
+   *
+   * Ordenação: mais recentes primeiro; no mesmo dia, turma e disciplina
+   * em ordem alfabética/numérica.
+   */
+  function listarTodasSemRegistro(escolas, ignorados = {}) {
+    if (!Array.isArray(escolas)) return [];
+    const vistos = new Set();
+    const itens = [];
+
+    escolas.forEach(escola => {
+      const turmas = Array.isArray(escola?.turmas) ? escola.turmas : [];
+      turmas.forEach(turma => {
+        const disciplinas = Array.isArray(turma?.disciplinas) ? turma.disciplinas : [];
+        disciplinas.forEach(disciplina => {
+          const chamadas = Array.isArray(disciplina?.chamadas) ? disciplina.chamadas : [];
+          chamadas.forEach(chamada => {
+            if (!chamadaSemRegistro(chamada)) return;
+            const isoDate = normalizarData(chamada.data);
+            if (!isoDate) return;
+
+            const chave = `${turma?.id}-${disciplina?.id}-${isoDate}`;
+            if (vistos.has(chave)) return;
+            vistos.add(chave);
+
+            const ignoradosNoDia = Array.isArray(ignorados?.[isoDate])
+              ? ignorados[isoDate]
+              : [];
+            if (ignoradosNoDia.includes(`${turma?.id}-${disciplina?.id}`)) return;
+
+            const { periodos, turno } = periodosDaChamada(disciplina, chamada, isoDate);
+            itens.push({
+              escolaNome: escola?.nome || '',
+              turmaId: turma?.id,
+              turmaNome: turma?.nome || '',
+              disciplinaId: disciplina?.id,
+              disciplinaNome: disciplina?.nome || '',
+              isoDate,
+              periodos,
+              turno,
+              qtPeriodos: periodos.length,
+            });
+          });
+        });
+      });
+    });
+
+    return itens.sort((a, b) => {
+      const porData = b.isoDate.localeCompare(a.isoDate);
+      if (porData !== 0) return porData;
+      const porTurma = a.turmaNome.localeCompare(b.turmaNome, undefined, {
+        numeric: true,
+        sensitivity: 'base',
+      });
+      if (porTurma !== 0) return porTurma;
+      return a.disciplinaNome.localeCompare(b.disciplinaNome, undefined, {
+        numeric: true,
+        sensitivity: 'base',
+      });
+    });
+  }
+
   return {
     normalizarConteudo,
     conteudoSemRegistro,
@@ -72,6 +168,7 @@ const RegistroConteudo = (() => {
     chamadaNaData,
     aulaSemRegistroNaData,
     contarSemRegistro,
+    listarTodasSemRegistro,
   };
 })();
 

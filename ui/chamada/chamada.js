@@ -18,7 +18,7 @@ let state = {
   diasLetivos: [],
   currentDateDL: new Date(),
   selectedDateDL: null,
-  viewFilters: { escola: '', turma: '', semRegistro: false },
+  viewFilters: { escola: '', turma: '', semRegistro: false, todasSemRegistro: false },
   isWeekView: false,
   aulasPrevistasUltimoFoco: null,
   diarioClasseUltimoFoco: null,
@@ -659,12 +659,125 @@ function renderCalendar() {
 // histórico da turma), já considerando o filtro de turma.
 function atualizarContadorSemRegistro(total) {
   const badge = document.getElementById('semRegistroCount');
+  if (badge) {
+    badge.textContent = String(total);
+    badge.classList.toggle('hidden', !(total > 0));
+    badge.title = total === 1
+      ? '1 aula sem registro de habilidades no período exibido'
+      : `${total} aulas sem registro de habilidades no período exibido`;
+  }
+  atualizarContadorTodasSemRegistro();
+}
+
+// Contador do chip "Todas sem registro": total global dos dados
+// sincronizados, independente de dia/semana/turma exibidos.
+function atualizarContadorTodasSemRegistro(total) {
+  const badge = document.getElementById('todasSemRegistroCount');
   if (!badge) return;
-  badge.textContent = String(total);
-  badge.classList.toggle('hidden', !(total > 0));
-  badge.title = total === 1
-    ? '1 aula sem registro de habilidades no período exibido'
-    : `${total} aulas sem registro de habilidades no período exibido`;
+  const quantidade = typeof total === 'number'
+    ? total
+    : RegistroConteudo.listarTodasSemRegistro(state.escolas, state.ignorados).length;
+  badge.textContent = String(quantidade);
+  badge.classList.toggle('hidden', !(quantidade > 0));
+  badge.title = quantidade === 1
+    ? '1 aula sem registro de habilidades em todas as turmas'
+    : `${quantidade} aulas sem registro de habilidades em todas as turmas`;
+}
+
+// --- Lista global: todas as aulas sem registro ---
+function renderTodasSemRegistro() {
+  const container = document.getElementById('classesList');
+  const itens = RegistroConteudo.listarTodasSemRegistro(state.escolas, state.ignorados);
+  atualizarContadorTodasSemRegistro(itens.length);
+  document.getElementById('selectedDayTitle').innerHTML =
+    `Todas as aulas sem registro <span class="text-primary">(${itens.length})</span>`;
+
+  if (itens.length === 0) {
+    container.innerHTML = '<p class="empty-state">Nenhuma aula sem registro de habilidades em todas as turmas. 🎉</p>';
+    return;
+  }
+
+  const linhas = itens.map(item => {
+    const [ano, mes, dia] = item.isoDate.split('-');
+    const data = new Date(Number(ano), Number(mes) - 1, Number(dia), 12);
+    const dataStr = data.toLocaleDateString('pt-BR', {
+      weekday: 'short', day: '2-digit', month: '2-digit', year: 'numeric',
+    });
+    const periodos = AulasPrevistas.formatarPeriodosComTurno(
+      item.periodos,
+      item.periodos.map(periodo => ({ periodo, siglaTurno: item.turno })),
+      item.turno
+    );
+    const meta = [
+      dataStr,
+      item.escolaNome,
+      `${item.qtPeriodos} Período(s): ${periodos}`,
+    ].filter(Boolean).join(' • ');
+    return `
+      <button type="button" class="todas-sem-registro-item"
+        data-iso-date="${escapeHtml(item.isoDate)}"
+        data-id-turma="${escapeHtml(item.turmaId)}"
+        data-id-disciplina="${escapeHtml(item.disciplinaId)}"
+        title="Abrir o cartão desta aula para corrigir o registro">
+        <span>
+          <span class="todas-sem-registro-titulo">${escapeHtml(item.turmaNome)} - ${escapeHtml(item.disciplinaNome)}<span class="sem-registro-badge">Sem registro</span></span>
+          <span class="todas-sem-registro-meta">${escapeHtml(meta)}</span>
+        </span>
+        <span class="todas-sem-registro-abrir">Abrir aula →</span>
+      </button>`;
+  }).join('');
+
+  container.innerHTML = `
+    <p class="todas-sem-registro-resumo">
+      ${itens.length === 1 ? '1 aula' : `${itens.length} aulas`} sem registro de habilidades,
+      de todas as turmas e de todo o período sincronizado, mais recentes primeiro.
+      Clique numa aula para abrir o cartão dela e corrigir o registro.
+    </p>
+    <div class="todas-sem-registro-lista">${linhas}</div>`;
+
+  container.querySelectorAll('.todas-sem-registro-item').forEach(botao => {
+    botao.addEventListener('click', () => abrirAulaSemRegistro(
+      botao.dataset.isoDate,
+      botao.dataset.idTurma,
+      botao.dataset.idDisciplina
+    ));
+  });
+}
+
+// Sai da lista global e abre o dia da aula com o filtro "Sem registro"
+// ativo, destacando o cartão correspondente para a correção.
+function abrirAulaSemRegistro(isoDate, idTurma, idDisciplina) {
+  const [ano, mes, dia] = String(isoDate || '').split('-').map(Number);
+  if (!ano || !mes || !dia) return;
+
+  state.selectedDate = new Date(ano, mes - 1, dia);
+  state.currentDate = new Date(ano, mes - 1, 1);
+  state.isWeekView = false;
+  state.viewFilters.turma = '';
+  state.viewFilters.semRegistro = true;
+  state.viewFilters.todasSemRegistro = false;
+
+  const selectTurma = document.getElementById('filterTurma');
+  if (selectTurma) selectTurma.value = '';
+  const chkSemRegistro = document.getElementById('chkSemRegistro');
+  if (chkSemRegistro) chkSemRegistro.checked = true;
+  const chkTodas = document.getElementById('chkTodasSemRegistro');
+  if (chkTodas) chkTodas.checked = false;
+  const chkWeek = document.getElementById('chkWeekView');
+  if (chkWeek) chkWeek.checked = false;
+  document.getElementById('btnClearFilters')?.classList.remove('hidden');
+
+  applyFiltersToViews();
+
+  const botao = [...document.querySelectorAll('#classesList .submit-attendance')]
+    .find(btn => String(btn.dataset.idTurma) === String(idTurma) &&
+      String(btn.dataset.idDisciplina) === String(idDisciplina));
+  const cartao = botao?.closest('.class-card');
+  if (cartao) {
+    cartao.classList.add('sem-registro-destaque');
+    cartao.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    cartao.querySelector('textarea')?.focus({ preventScroll: true });
+  }
 }
 
 // --- Renderização das Aulas do Dia Selecionado ---
@@ -2543,14 +2656,21 @@ window.initViewFilters = () => {
   });
 
   const chkSemRegistro = document.getElementById('chkSemRegistro');
+  const chkTodasSemRegistro = document.getElementById('chkTodasSemRegistro');
   const atualizarBotaoLimpar = () => {
     btnClear.classList.toggle('hidden',
-      !state.viewFilters.turma && !state.viewFilters.semRegistro);
+      !state.viewFilters.turma && !state.viewFilters.semRegistro &&
+      !state.viewFilters.todasSemRegistro);
   };
+  atualizarContadorTodasSemRegistro();
 
-  // Listeners
+  // Listeners. "Todas sem registro" é uma visão global própria: ao
+  // ativá-la, turma/semana deixam de limitar a lista; escolher turma,
+  // semana ou o filtro do período sai da visão global.
   trmSelect.addEventListener('change', (e) => {
     state.viewFilters.turma = e.target.value;
+    state.viewFilters.todasSemRegistro = false;
+    if (chkTodasSemRegistro) chkTodasSemRegistro.checked = false;
     atualizarBotaoLimpar();
     applyFiltersToViews();
   });
@@ -2558,6 +2678,22 @@ window.initViewFilters = () => {
   if (chkSemRegistro) {
     chkSemRegistro.addEventListener('change', (e) => {
       state.viewFilters.semRegistro = e.target.checked;
+      state.viewFilters.todasSemRegistro = false;
+      if (chkTodasSemRegistro) chkTodasSemRegistro.checked = false;
+      atualizarBotaoLimpar();
+      applyFiltersToViews();
+    });
+  }
+
+  if (chkTodasSemRegistro) {
+    chkTodasSemRegistro.addEventListener('change', (e) => {
+      state.viewFilters.todasSemRegistro = e.target.checked;
+      if (e.target.checked) {
+        state.viewFilters.turma = '';
+        state.viewFilters.semRegistro = false;
+        trmSelect.value = '';
+        if (chkSemRegistro) chkSemRegistro.checked = false;
+      }
       atualizarBotaoLimpar();
       applyFiltersToViews();
     });
@@ -2567,7 +2703,9 @@ window.initViewFilters = () => {
     trmSelect.value = '';
     state.viewFilters.turma = '';
     state.viewFilters.semRegistro = false;
+    state.viewFilters.todasSemRegistro = false;
     if (chkSemRegistro) chkSemRegistro.checked = false;
+    if (chkTodasSemRegistro) chkTodasSemRegistro.checked = false;
     btnClear.classList.add('hidden');
     applyFiltersToViews();
   });
@@ -2576,13 +2714,20 @@ window.initViewFilters = () => {
   if (chkWeek) {
     chkWeek.addEventListener('change', (e) => {
       state.isWeekView = e.target.checked;
+      state.viewFilters.todasSemRegistro = false;
+      if (chkTodasSemRegistro) chkTodasSemRegistro.checked = false;
+      atualizarBotaoLimpar();
       applyFiltersToViews();
     });
   }
 };
 
 function applyFiltersToViews() {
-  if (state.viewFilters.turma) {
+  if (state.viewFilters.todasSemRegistro) {
+    document.getElementById('calendarDays').style.opacity = '0.3';
+    document.getElementById('calendarDays').style.pointerEvents = 'none';
+    renderTodasSemRegistro();
+  } else if (state.viewFilters.turma) {
     document.getElementById('calendarDays').style.opacity = '0.3';
     document.getElementById('calendarDays').style.pointerEvents = 'none';
     renderHistoricalClassesForTurma();

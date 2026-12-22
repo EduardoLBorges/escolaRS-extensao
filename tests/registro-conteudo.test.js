@@ -76,9 +76,92 @@ test('contarSemRegistro conta itens de dia/semana/histórico', () => {
   assert.equal(R.contarSemRegistro(null), 0);
 });
 
-test('tela de chamadas carrega o módulo e expõe o chip do filtro', () => {
+test('listarTodasSemRegistro reúne todas as turmas, ordena e respeita ignoradas', () => {
+  const R = loadModule();
+  const escolas = [
+    {
+      nome: 'Escola A',
+      turmas: [
+        {
+          id: 10,
+          nome: 'Turma 102',
+          disciplinas: [{
+            id: 20,
+            nome: 'Física',
+            // 2026-03-02 é segunda-feira (diaSemana 2): períodos reais 3 e 4.
+            listaAulasNaTurmaDisciplina: [
+              { diaSemana: 2, periodoAula: 4, siglaTurno: 'M' },
+              { diaSemana: 2, periodoAula: 3, siglaTurno: 'M' },
+              { diaSemana: 4, periodoAula: 1, siglaTurno: 'M' },
+            ],
+            chamadas: [
+              { data: '2026-03-02', registroConteudo: 'Aula', qtPeriodos: 2 },
+              { data: '2026-03-02', registroConteudo: 'undefined', qtPeriodos: 2 },
+              { data: '2026-03-04', registroConteudo: 'Leis de Newton', qtPeriodos: 1 },
+            ],
+          }],
+        },
+        {
+          id: 11,
+          nome: 'Turma 101',
+          disciplinas: [{
+            id: 21,
+            nome: 'Projeto Integrador',
+            chamadas: [
+              { data: '05/03/2026', registroConteudo: '', qtPeriodos: 3 },
+              { data: '2026-03-06', registroConteudo: 'undefined', qtPeriodos: 1 },
+            ],
+          }],
+        },
+      ],
+    },
+    {
+      nome: 'Escola B',
+      turmas: [{
+        id: 12,
+        nome: 'Turma 201',
+        disciplinas: [{
+          id: 22,
+          nome: 'Física',
+          chamadas: [{ data: '2026-03-05T00:00:00', registroConteudo: 'aula', qtPeriodos: 1 }],
+        }],
+      }],
+    },
+  ];
+
+  const todas = R.listarTodasSemRegistro(escolas, {
+    '2026-03-06': ['11-21'],
+  });
+
+  // Mais recentes primeiro; duplicidade 102/2026-03-02 conta uma vez;
+  // a ignorada de 2026-03-06 fica fora; conteúdo real não entra.
+  assert.deepEqual(
+    [...todas.map(item => [item.isoDate, item.turmaNome, item.disciplinaNome])],
+    [
+      ['2026-03-05', 'Turma 101', 'Projeto Integrador'],
+      ['2026-03-05', 'Turma 201', 'Física'],
+      ['2026-03-02', 'Turma 102', 'Física'],
+    ]
+  );
+  // Sem grade no dia: períodos 1..qtPeriodos.
+  assert.deepEqual([...todas[0].periodos], [1, 2, 3]);
+  assert.equal(todas[0].qtPeriodos, 3);
+  // Com grade no dia: períodos reais e turno.
+  assert.deepEqual([...todas[2].periodos], [3, 4]);
+  assert.equal(todas[2].turno, 'M');
+  assert.equal(todas[2].escolaNome, 'Escola A');
+
+  assert.deepEqual([...R.listarTodasSemRegistro(null)], []);
+  assert.deepEqual([...R.listarTodasSemRegistro([])], []);
+  assert.deepEqual([...R.listarTodasSemRegistro([{ turmas: null }])], []);
+});
+
+test('tela de chamadas carrega o módulo e expõe os chips do filtro', () => {
   const html = fs.readFileSync(path.join(ROOT, 'ui/chamada/chamada.html'), 'utf8');
   assert.match(html, /utils\/registroConteudo\.js/);
   assert.match(html, /id="chkSemRegistro"/);
   assert.match(html, /id="semRegistroCount"/);
+  assert.match(html, /id="chkTodasSemRegistro"/);
+  assert.match(html, /id="todasSemRegistroCount"/);
+  assert.match(html, /Todas sem registro/);
 });
