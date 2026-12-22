@@ -167,6 +167,14 @@ test('tela de chamadas carrega o módulo e expõe os chips do filtro', () => {
   assert.match(html, /id="pendenciasRegistroTotal"/);
   assert.match(html, /Neste período/);
   assert.match(html, />\s*Todas\s*</);
+
+  // Lista global: cada grupo tem "Abrir turma" (Histórico Contínuo
+  // da turma com o filtro ativo), além de "Abrir aula" por linha.
+  const js = fs.readFileSync(path.join(ROOT, 'ui/chamada/chamada.js'), 'utf8');
+  assert.match(js, /todas-sem-registro-abrir-turma/);
+  assert.match(js, /Abrir turma →/);
+  assert.match(js, /function abrirTurmaSemRegistro\(turmaNome\)/);
+  assert.match(js, /state\.viewFilters\.turma = turmaNome/);
 });
 
 test('agrupa por turma, busca sem acento e resume pendências', () => {

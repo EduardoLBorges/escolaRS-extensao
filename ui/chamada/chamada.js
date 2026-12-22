@@ -733,8 +733,8 @@ function renderResultadosTodasSemRegistro(itens) {
     const pendencias = resumo.total === 1 ? '1 pendência' : `${resumo.total} pendências`;
     const turmas = resumo.turmas === 1 ? '1 turma' : `${resumo.turmas} turmas`;
     resumoEl.innerHTML = buscando
-      ? `<strong>${pendencias}</strong> de ${itens.length} · <strong>${turmas}</strong> para “${escapeHtml(termo.trim())}”. Clique numa aula para abrir o cartão dela e corrigir o registro.`
-      : `<strong>${pendencias}</strong> · <strong>${turmas}</strong>, de todo o período sincronizado, agrupadas por turma (mais pendências primeiro). Clique numa aula para abrir o cartão dela e corrigir o registro.`;
+      ? `<strong>${pendencias}</strong> de ${itens.length} · <strong>${turmas}</strong> para “${escapeHtml(termo.trim())}”. Clique numa aula para corrigir o registro dela, ou em “Abrir turma” para ver as pendências da turma em sequência.`
+      : `<strong>${pendencias}</strong> · <strong>${turmas}</strong>, de todo o período sincronizado, agrupadas por turma (mais pendências primeiro). Clique numa aula para corrigir o registro dela, ou em “Abrir turma” para ver as pendências da turma em sequência.`;
   }
 
   const resultados = document.getElementById('todasSemRegistroResultados');
@@ -781,6 +781,11 @@ function renderResultadosTodasSemRegistro(itens) {
           <span>${escapeHtml(grupo.turmaNome)} - ${escapeHtml(grupo.disciplinaNome)}</span>
           <span class="todas-sem-registro-grupo-count" title="${grupo.total === 1 ? '1 pendência nesta turma' : `${grupo.total} pendências nesta turma`}">${grupo.total}</span>
           ${grupo.escolaNome ? `<span class="todas-sem-registro-grupo-escola">${escapeHtml(grupo.escolaNome)}</span>` : ''}
+          <button type="button" class="todas-sem-registro-abrir-turma"
+            data-turma-nome="${escapeHtml(grupo.turmaNome)}"
+            title="Abrir o Histórico Contínuo da turma ${escapeHtml(grupo.turmaNome)} mostrando só as aulas sem registro">
+            Abrir turma →
+          </button>
         </div>
         <div class="todas-sem-registro-lista">${grupo.itens.map(linha).join('')}</div>
       </section>`)
@@ -793,6 +798,33 @@ function renderResultadosTodasSemRegistro(itens) {
       botao.dataset.idDisciplina
     ));
   });
+  resultados.querySelectorAll('.todas-sem-registro-abrir-turma').forEach(botao => {
+    botao.addEventListener('click', () => abrirTurmaSemRegistro(botao.dataset.turmaNome));
+  });
+}
+
+// Sai da lista global e abre o Histórico Contínuo da turma com o
+// filtro "Sem registro" ativo. O histórico é por turma (não por
+// disciplina): se a turma tem pendências em mais de uma disciplina,
+// todas aparecem em sequência. A navegação existente identifica a
+// turma pelo nome (filterTurma), como no seletor da sidebar.
+function abrirTurmaSemRegistro(turmaNome) {
+  if (!turmaNome) return;
+
+  state.viewFilters.turma = turmaNome;
+  state.viewFilters.semRegistro = true;
+  state.viewFilters.todasSemRegistro = false;
+
+  const selectTurma = document.getElementById('filterTurma');
+  if (selectTurma) selectTurma.value = turmaNome;
+  const chkSemRegistro = document.getElementById('chkSemRegistro');
+  if (chkSemRegistro) chkSemRegistro.checked = true;
+  const chkTodas = document.getElementById('chkTodasSemRegistro');
+  if (chkTodas) chkTodas.checked = false;
+  document.getElementById('btnClearFilters')?.classList.remove('hidden');
+
+  applyFiltersToViews();
+  document.getElementById('classesList')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 
 // Sai da lista global e abre o dia da aula com o filtro "Sem registro"
