@@ -3,4 +3,5 @@ tests/*
 !tests/dashboard-rascunhos.test.js
 !tests/auth-status.test.js
 !tests/chamada-aulas.test.js
+!tests/diario-classe.test.js
 amostra/

@@ -20,7 +20,17 @@ let state = {
   selectedDateDL: null,
   viewFilters: { escola: '', turma: '' },
   isWeekView: false,
-  aulasPrevistasUltimoFoco: null
+  aulasPrevistasUltimoFoco: null,
+  diarioClasseUltimoFoco: null,
+  diarioClasseItens: [],
+  diarioClassePeriodos: [],
+  diarioClasseProfessores: [],
+  diarioClasseCarregando: false,
+  diarioClasseGerando: false,
+  diarioClasseGerandoTodos: false,
+  diarioClassePeriodoSelecionado: null,
+  diarioClassePreferencia: null,
+  diarioClasseRequisicao: 0
 };
 
 // --- Início: Inicialização ---
@@ -107,6 +117,14 @@ function setupEventListeners() {
       if (card) card.classList.add('has-changes');
     }
 
+    const diarioButton = e.target.closest('.diario-classe-btn');
+    if (diarioButton) {
+      openDiarioClasseModal({
+        turmaId: diarioButton.dataset.idTurma,
+        disciplinaId: diarioButton.dataset.idDisciplina
+      });
+    }
+
     const submitButton = e.target.closest('.submit-attendance');
     if (submitButton) {
       const btn = submitButton;
@@ -155,7 +173,44 @@ function setupEventListeners() {
     if (e.key === 'Escape' && modal && !modal.classList.contains('hidden')) {
       closeAulasPrevistasModal();
     }
+    const diarioModal = document.getElementById('diarioClasseModal');
+    if (e.key === 'Escape' && diarioModal && !diarioModal.classList.contains('hidden')) {
+      closeDiarioClasseModal();
+    }
+    // Enter gera o diário, exceto quando o foco está num campo onde o
+    // Enter tem outra função (select/textarea) ou num botão (que já
+    // dispara o próprio clique).
+    if (e.key === 'Enter' && diarioModal && !diarioModal.classList.contains('hidden') &&
+        !['SELECT', 'TEXTAREA', 'BUTTON'].includes(e.target.tagName)) {
+      e.preventDefault();
+      gerarDiarioClasseSelecionado();
+    }
   });
+
+  document.getElementById('btnDiarioClasse')?.addEventListener('click', () => openDiarioClasseModal());
+  document.getElementById('btnCloseDiarioClasseModal')?.addEventListener('click', closeDiarioClasseModal);
+  document.getElementById('btnCancelarDiarioClasse')?.addEventListener('click', closeDiarioClasseModal);
+  document.getElementById('diarioClasseModal')?.addEventListener('click', (e) => {
+    if (e.target.id === 'diarioClasseModal') closeDiarioClasseModal();
+  });
+  document.getElementById('diarioTurmaDisciplina')?.addEventListener('change', () => {
+    atualizarResumoDiarioClasse();
+    carregarPeriodosDiarioClasse();
+  });
+  document.getElementById('diarioPeriodo')?.addEventListener('click', (e) => {
+    const chip = e.target.closest('.diario-classe-periodo-chip');
+    if (chip && !chip.disabled) selecionarPeriodoDiarioClasse(chip.dataset.idPeriodo);
+  });
+  ['diarioSecaoChamada', 'diarioSecaoRegistros', 'diarioSecaoAproveitamentos']
+    .forEach(id => {
+      document.getElementById(id)?.addEventListener('change', () => {
+        atualizarResumoDiarioClasse();
+        atualizarBotoesDiarioClasse();
+        salvarPreferenciaDiarioClasse();
+      });
+    });
+  document.getElementById('btnGerarDiarioClasse')?.addEventListener('click', gerarDiarioClasseSelecionado);
+  document.getElementById('btnGerarTodosDiarioClasse')?.addEventListener('click', gerarTodosDiariosClasse);
 
   document.getElementById('btnSettings').addEventListener('click', openSettingsModal);
   document.getElementById('btnCloseModal').addEventListener('click', () => {
@@ -1018,6 +1073,9 @@ function createClassForm(aulaConfig, dataStr, index, isoDate) {
           <i data-lucide="more-vertical"></i>
         </button>
         <div class="dropdown-menu hidden">
+          <button type="button" class="dropdown-item diario-classe-btn" data-id-turma="${turma.id}" data-id-disciplina="${disciplina.id}">
+            <i data-lucide="file-text"></i> Gerar diário de classe
+          </button>
           <button type="button" class="dropdown-item text-danger ignore-class-btn" data-id-turma="${turma.id}" data-id-disciplina="${disciplina.id}" data-iso-date="${isoDate}">
             <i data-lucide="eye-off"></i> Ignorar Pendência
           </button>
@@ -1519,6 +1577,431 @@ function closeAulasPrevistasModal() {
     state.aulasPrevistasUltimoFoco.focus();
   }
   state.aulasPrevistasUltimoFoco = null;
+}
+
+// --- Modal de Geração do Diário de Classe ---
+
+function setDiarioClasseStatus(mensagem, tipo = 'info') {
+  const status = document.getElementById('diarioClasseStatus');
+  if (!status) return;
+  if (!mensagem) {
+    status.textContent = '';
+    status.className = 'diario-classe-status hidden';
+    return;
+  }
+  status.textContent = mensagem;
+  status.className = `diario-classe-status ${tipo}`;
+}
+
+const DIARIO_CLASSE_PREFERENCIA_KEY = 'escolaRsDiarioClassePreferencia';
+const DIARIO_CLASSE_SECOES = [
+  ['diarioSecaoChamada', 'chamada'],
+  ['diarioSecaoRegistros', 'registros'],
+  ['diarioSecaoAproveitamentos', 'aproveitamentos'],
+];
+
+function secoesDiarioClasseSelecionadas() {
+  const secoes = {};
+  DIARIO_CLASSE_SECOES.forEach(([id, chave]) => {
+    secoes[chave] = Boolean(document.getElementById(id)?.checked);
+  });
+  return secoes;
+}
+
+function periodoDiarioClasseSelecionado() {
+  return state.diarioClassePeriodos.find(
+    p => String(p.idPeriodoAval) === String(state.diarioClassePeriodoSelecionado)) || null;
+}
+
+function atualizarResumoDiarioClasse() {
+  const resumo = document.getElementById('diarioClasseResumo');
+  if (!resumo) return;
+  const item = itemDiarioClasseSelecionado();
+  const periodo = periodoDiarioClasseSelecionado();
+  const texto = DiarioClasse.montarResumoDiario({
+    turmaNome: item?.turmaNome,
+    disciplinaNome: item?.disciplinaNome,
+    periodoDescricao: periodo?.descricao,
+    secoes: secoesDiarioClasseSelecionadas(),
+  });
+  resumo.textContent = texto;
+  resumo.classList.toggle('hidden', !texto);
+}
+
+function atualizarBotoesDiarioClasse() {
+  const ocupado = state.diarioClasseCarregando || state.diarioClasseGerando;
+  const semSecoes = DiarioClasse.contarSecoes(secoesDiarioClasseSelecionadas()) === 0;
+  const btnGerar = document.getElementById('btnGerarDiarioClasse');
+  if (btnGerar) {
+    btnGerar.disabled = ocupado || semSecoes || !periodoDiarioClasseSelecionado();
+    btnGerar.innerHTML = state.diarioClasseGerando && !state.diarioClasseGerandoTodos
+      ? '<span class="diario-classe-spinner" aria-hidden="true"></span> Gerando...'
+      : '<i data-lucide="download"></i> Gerar';
+    lucide.createIcons({ nodes: [btnGerar] });
+  }
+  const btnTodos = document.getElementById('btnGerarTodosDiarioClasse');
+  if (btnTodos) {
+    btnTodos.disabled = ocupado || semSecoes || state.diarioClassePeriodos.length === 0;
+    btnTodos.innerHTML = state.diarioClasseGerandoTodos
+      ? '<span class="diario-classe-spinner" aria-hidden="true"></span> Gerando todos...'
+      : '<i data-lucide="files"></i> Gerar todos os trimestres';
+    lucide.createIcons({ nodes: [btnTodos] });
+  }
+  // Validação imediata: sem nenhuma seção, avisa e mantém Gerar travado.
+  const modalAberto = !document.getElementById('diarioClasseModal')?.classList.contains('hidden');
+  if (semSecoes && !ocupado && modalAberto) {
+    setDiarioClasseStatus('Selecione ao menos uma seção do diário.', 'error');
+  }
+  const selectTurma = document.getElementById('diarioTurmaDisciplina');
+  if (selectTurma) selectTurma.disabled = state.diarioClasseGerando;
+  const selectProfessor = document.getElementById('diarioProfessor');
+  if (selectProfessor) selectProfessor.disabled = state.diarioClasseGerando;
+  document.querySelectorAll('.diario-classe-periodo-chip').forEach(chip => {
+    chip.disabled = ocupado;
+  });
+  DIARIO_CLASSE_SECOES.forEach(([id]) => {
+    const checkbox = document.getElementById(id);
+    if (checkbox) checkbox.disabled = state.diarioClasseGerando;
+  });
+}
+
+function renderizarPeriodosDiarioClasse() {
+  const container = document.getElementById('diarioPeriodo');
+  if (!container) return;
+  container.innerHTML = state.diarioClassePeriodos.map(periodo => {
+    const selecionado = String(periodo.idPeriodoAval) ===
+      String(state.diarioClassePeriodoSelecionado);
+    return `
+      <button type="button" class="diario-classe-periodo-chip${selecionado ? ' selecionado' : ''}"
+        role="radio" aria-checked="${selecionado}"
+        data-id-periodo="${escapeHtml(periodo.idPeriodoAval)}">${escapeHtml(periodo.descricao)}</button>
+    `;
+  }).join('');
+}
+
+function selecionarPeriodoDiarioClasse(idPeriodoAval) {
+  state.diarioClassePeriodoSelecionado = idPeriodoAval;
+  renderizarPeriodosDiarioClasse();
+  atualizarResumoDiarioClasse();
+  atualizarBotoesDiarioClasse();
+  salvarPreferenciaDiarioClasse();
+}
+
+/**
+ * Lembra a última escolha do modal (turma/disciplina, período e seções)
+ * para reabrir já pronto no fechamento do trimestre. Só ids e
+ * booleanos, sem nomes nem dados de alunos.
+ */
+function salvarPreferenciaDiarioClasse() {
+  const item = itemDiarioClasseSelecionado();
+  if (!item) return;
+  const preferencia = {
+    turmaId: item.turmaId,
+    disciplinaId: item.disciplinaId,
+    idPeriodoAval: state.diarioClassePeriodoSelecionado ??
+      state.diarioClassePreferencia?.idPeriodoAval ?? null,
+    secoes: secoesDiarioClasseSelecionadas(),
+  };
+  state.diarioClassePreferencia = preferencia;
+  try {
+    chrome.storage.local.set({ [DIARIO_CLASSE_PREFERENCIA_KEY]: preferencia });
+  } catch {
+    // Sem storage, o modal apenas abre com os padrões na próxima vez.
+  }
+}
+
+async function carregarPreferenciaDiarioClasse() {
+  try {
+    const dados = await chrome.storage.local.get([DIARIO_CLASSE_PREFERENCIA_KEY]);
+    state.diarioClassePreferencia = DiarioClasse.normalizarPreferenciaDiario(
+      dados?.[DIARIO_CLASSE_PREFERENCIA_KEY]);
+  } catch {
+    state.diarioClassePreferencia = null;
+  }
+  return state.diarioClassePreferencia;
+}
+
+function itemDiarioClasseSelecionado() {
+  const select = document.getElementById('diarioTurmaDisciplina');
+  const indice = Number(select?.value);
+  return Number.isInteger(indice) ? state.diarioClasseItens[indice] || null : null;
+}
+
+function preencherTurmasDiarioClasse(preselecao) {
+  const select = document.getElementById('diarioTurmaDisciplina');
+  if (!select) return;
+  state.diarioClasseItens = DiarioClasse.listarTurmasDisciplinas(state.escolas);
+
+  const itensPorEscola = new Map();
+  state.diarioClasseItens.forEach((item, indice) => {
+    if (!itensPorEscola.has(item.escolaNome)) itensPorEscola.set(item.escolaNome, []);
+    itensPorEscola.get(item.escolaNome).push({ item, indice });
+  });
+
+  select.innerHTML = [...itensPorEscola.entries()].map(([escolaNome, itens]) => `
+    <optgroup label="${escapeHtml(escolaNome)}">
+      ${itens.map(({ item, indice }) => `
+        <option value="${indice}">${escapeHtml(item.turmaNome)} - ${escapeHtml(item.disciplinaNome)}</option>
+      `).join('')}
+    </optgroup>
+  `).join('');
+
+  // Pré-seleção explícita (botão da turma) vence a última escolha lembrada.
+  const alvo = preselecao || state.diarioClassePreferencia;
+  if (alvo) {
+    const indice = state.diarioClasseItens.findIndex(item =>
+      String(item.turmaId) === String(alvo.turmaId) &&
+      String(item.disciplinaId) === String(alvo.disciplinaId));
+    if (indice >= 0) select.value = String(indice);
+  }
+}
+
+async function carregarPeriodosDiarioClasse() {
+  state.diarioClasseRequisicao++;
+  const item = itemDiarioClasseSelecionado();
+  const grupoProfessor = document.getElementById('diarioProfessorGroup');
+  const selectProfessor = document.getElementById('diarioProfessor');
+  state.diarioClassePeriodos = [];
+  state.diarioClasseProfessores = [];
+  state.diarioClassePeriodoSelecionado = null;
+  state.diarioClasseCarregando = false;
+  renderizarPeriodosDiarioClasse();
+  atualizarResumoDiarioClasse();
+  grupoProfessor?.classList.add('hidden');
+
+  if (!item) {
+    setDiarioClasseStatus('Nenhuma turma encontrada nos dados sincronizados.', 'error');
+    atualizarBotoesDiarioClasse();
+    return;
+  }
+  if (state.idRecHumano == null) {
+    setDiarioClasseStatus('Professor não identificado. Recarregue a página após sincronizar.', 'error');
+    atualizarBotoesDiarioClasse();
+    return;
+  }
+
+  const requisicao = ++state.diarioClasseRequisicao;
+  state.diarioClasseCarregando = true;
+  setDiarioClasseStatus('Carregando períodos...', 'info');
+  atualizarBotoesDiarioClasse();
+  try {
+    const resposta = await listarPeriodosTurmaDiario(item.turmaId, item.disciplinaId, state.idRecHumano);
+    // Se o usuário trocou de turma durante a chamada, ignora a resposta antiga.
+    if (requisicao !== state.diarioClasseRequisicao) return;
+
+    state.diarioClassePeriodos = DiarioClasse.normalizarPeriodos(resposta);
+    state.diarioClasseProfessores = DiarioClasse.normalizarProfessores(resposta);
+
+    // Chip pré-selecionado: última escolha lembrada, senão o trimestre
+    // atual estimado pela data, senão o primeiro período.
+    const padrao = DiarioClasse.escolherPeriodoPadrao(state.diarioClassePeriodos, {
+      idLembrado: state.diarioClassePreferencia?.idPeriodoAval,
+    });
+    state.diarioClassePeriodoSelecionado = padrao?.idPeriodoAval ?? null;
+    renderizarPeriodosDiarioClasse();
+    atualizarResumoDiarioClasse();
+
+    // Como no portal, o seletor de professor só aparece com mais de um
+    // professor na turma/disciplina; o padrão é o professor logado.
+    if (state.diarioClasseProfessores.length > 1 && selectProfessor) {
+      const escolhido = DiarioClasse.escolherProfessor(
+        state.diarioClasseProfessores, state.idRecHumano);
+      selectProfessor.innerHTML = state.diarioClasseProfessores.map(id => `
+        <option value="${escapeHtml(id)}">${String(id) === String(state.idRecHumano) ? 'Eu (professor logado)' : `Professor ${escapeHtml(id)}`}</option>
+      `).join('');
+      selectProfessor.value = String(escolhido ?? state.diarioClasseProfessores[0]);
+      grupoProfessor?.classList.remove('hidden');
+    }
+
+    if (state.diarioClassePeriodos.length === 0) {
+      setDiarioClasseStatus('Nenhum período disponível para esta turma/disciplina.', 'error');
+    } else {
+      setDiarioClasseStatus('');
+    }
+  } catch (err) {
+    if (requisicao === state.diarioClasseRequisicao) {
+      setDiarioClasseStatus('Erro ao carregar períodos: ' + err.message, 'error');
+    }
+  } finally {
+    if (requisicao === state.diarioClasseRequisicao) {
+      state.diarioClasseCarregando = false;
+      atualizarBotoesDiarioClasse();
+    }
+  }
+}
+
+async function openDiarioClasseModal(preselecao) {
+  const modal = document.getElementById('diarioClasseModal');
+  if (!modal) return;
+  state.diarioClasseUltimoFoco = document.activeElement;
+  // Última escolha lembrada; a pré-seleção explícita vence na turma.
+  await carregarPreferenciaDiarioClasse();
+  preencherTurmasDiarioClasse(preselecao);
+  // Seções lembradas, ou todas marcadas por padrão, como no portal.
+  const secoesLembradas = state.diarioClassePreferencia?.secoes;
+  DIARIO_CLASSE_SECOES.forEach(([id, chave]) => {
+    const checkbox = document.getElementById(id);
+    if (checkbox) checkbox.checked = secoesLembradas ? secoesLembradas[chave] : true;
+  });
+  setDiarioClasseStatus('');
+  atualizarResumoDiarioClasse();
+  modal.classList.remove('hidden');
+  lucide.createIcons({ nodes: [modal] });
+  document.getElementById('diarioTurmaDisciplina')?.focus();
+  carregarPeriodosDiarioClasse();
+}
+
+function closeDiarioClasseModal() {
+  const modal = document.getElementById('diarioClasseModal');
+  if (!modal || modal.classList.contains('hidden')) return;
+  modal.classList.add('hidden');
+  if (state.diarioClasseUltimoFoco && typeof state.diarioClasseUltimoFoco.focus === 'function') {
+    state.diarioClasseUltimoFoco.focus();
+  }
+  state.diarioClasseUltimoFoco = null;
+}
+
+function baixarPdfDiarioClasse(pdfBase64, nomeArquivo) {
+  const bytes = DiarioClasse.base64ParaBytes(pdfBase64);
+  const blob = new Blob([bytes], { type: 'application/pdf' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = nomeArquivo;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function contextoGeracaoDiarioClasse() {
+  const item = itemDiarioClasseSelecionado();
+  if (!item) {
+    setDiarioClasseStatus('Selecione a turma/disciplina e o período.', 'error');
+    return null;
+  }
+  const selectProfessor = document.getElementById('diarioProfessor');
+  const idRecHumano = state.diarioClasseProfessores.length > 1 && selectProfessor?.value
+    ? selectProfessor.value
+    : DiarioClasse.escolherProfessor(state.diarioClasseProfessores, state.idRecHumano);
+  if (idRecHumano == null) {
+    setDiarioClasseStatus('Selecione o professor do diário.', 'error');
+    return null;
+  }
+  const secoes = secoesDiarioClasseSelecionadas();
+  if (DiarioClasse.contarSecoes(secoes) === 0) {
+    setDiarioClasseStatus('Selecione ao menos uma seção do diário.', 'error');
+    atualizarBotoesDiarioClasse();
+    return null;
+  }
+  return { item, idRecHumano, secoes };
+}
+
+/**
+ * Gera e baixa o PDF de um período. Devolve o nome do arquivo em caso
+ * de sucesso; lança Error com a mensagem do servidor em caso de falha,
+ * para quem chamou decidir como mostrar (um a um ou em lote).
+ */
+async function gerarEBaixarDiarioClasse({ item, idRecHumano, secoes }, periodo) {
+  let resposta;
+  try {
+    resposta = await gerarDiarioClasse({
+      turmaId: item.turmaId,
+      disciplinaId: item.disciplinaId,
+      idRecHumano,
+      idPeriodoAval: periodo.idPeriodoAval,
+      chamada: secoes.chamada,
+      registros: secoes.registros,
+      aproveitamentos: secoes.aproveitamentos
+    });
+  } catch (err) {
+    throw new Error('Erro ao gerar o diário: ' + err.message);
+  }
+  const resultado = DiarioClasse.interpretarResposta(resposta);
+  if (!resultado.ok) throw new Error(resultado.mensagem);
+  const nomeArquivo = DiarioClasse.nomeArquivoDiario({
+    turmaNome: item.turmaNome,
+    disciplinaNome: item.disciplinaNome,
+    periodoDescricao: periodo.descricao,
+    turmaId: item.turmaId,
+    idPeriodoAval: periodo.idPeriodoAval
+  });
+  baixarPdfDiarioClasse(resultado.pdf, nomeArquivo);
+  return nomeArquivo;
+}
+
+async function gerarDiarioClasseSelecionado() {
+  if (state.diarioClasseGerando || state.diarioClasseCarregando) return;
+  const periodo = periodoDiarioClasseSelecionado();
+  if (!periodo) {
+    setDiarioClasseStatus('Selecione a turma/disciplina e o período.', 'error');
+    return;
+  }
+  const contexto = contextoGeracaoDiarioClasse();
+  if (!contexto) return;
+
+  state.diarioClasseGerando = true;
+  setDiarioClasseStatus('Gerando o diário de classe...', 'info');
+  atualizarBotoesDiarioClasse();
+  try {
+    const nomeArquivo = await gerarEBaixarDiarioClasse(contexto, periodo);
+    salvarPreferenciaDiarioClasse();
+    // Modal continua aberto para gerar outro diário em seguida.
+    setDiarioClasseStatus(`Diário baixado: ${nomeArquivo}`, 'success');
+    showToast('Diário de classe gerado!', 'success');
+  } catch (err) {
+    setDiarioClasseStatus(err.message, 'error');
+    showToast(err.message, 'error');
+  } finally {
+    state.diarioClasseGerando = false;
+    atualizarBotoesDiarioClasse();
+  }
+}
+
+/**
+ * Gera os PDFs de todos os períodos carregados, um após o outro, com
+ * progresso no status. Se um falhar, para e informa qual período
+ * falhou (os anteriores já foram baixados).
+ */
+async function gerarTodosDiariosClasse() {
+  if (state.diarioClasseGerando || state.diarioClasseCarregando) return;
+  if (state.diarioClassePeriodos.length === 0) {
+    setDiarioClasseStatus('Nenhum período disponível para esta turma/disciplina.', 'error');
+    return;
+  }
+  const contexto = contextoGeracaoDiarioClasse();
+  if (!contexto) return;
+
+  const periodos = [...state.diarioClassePeriodos];
+  state.diarioClasseGerando = true;
+  state.diarioClasseGerandoTodos = true;
+  atualizarBotoesDiarioClasse();
+  let baixados = 0;
+  try {
+    for (const periodo of periodos) {
+      setDiarioClasseStatus(
+        `Gerando ${baixados + 1} de ${periodos.length}: ${periodo.descricao}...`, 'info');
+      try {
+        await gerarEBaixarDiarioClasse(contexto, periodo);
+      } catch (err) {
+        const mensagem = baixados > 0
+          ? `${baixados} diário(s) baixado(s). Falhou no ${periodo.descricao}: ${err.message}`
+          : `Falhou no ${periodo.descricao}: ${err.message}`;
+        setDiarioClasseStatus(mensagem, 'error');
+        showToast(mensagem, 'error');
+        return;
+      }
+      baixados++;
+    }
+    salvarPreferenciaDiarioClasse();
+    setDiarioClasseStatus(
+      `Diários baixados: ${baixados} de ${periodos.length} trimestres.`, 'success');
+    showToast('Diários de classe gerados!', 'success');
+  } finally {
+    state.diarioClasseGerando = false;
+    state.diarioClasseGerandoTodos = false;
+    atualizarBotoesDiarioClasse();
+  }
 }
 
 function openSettingsModal() {
