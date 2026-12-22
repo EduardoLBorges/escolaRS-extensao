@@ -18,7 +18,7 @@ let state = {
   diasLetivos: [],
   currentDateDL: new Date(),
   selectedDateDL: null,
-  viewFilters: { escola: '', turma: '' },
+  viewFilters: { escola: '', turma: '', semRegistro: false },
   isWeekView: false,
   aulasPrevistasUltimoFoco: null,
   diarioClasseUltimoFoco: null,
@@ -587,6 +587,9 @@ function renderCalendar() {
     if (state.viewFilters.turma) {
       aulasFiltradas = aulasFiltradas.filter(a => a.turma?.nome === state.viewFilters.turma || (a.nomeDisc && a.nomeDisc.includes(state.viewFilters.turma)));
     }
+    if (state.viewFilters.semRegistro) {
+      aulasFiltradas = aulasFiltradas.filter(a => RegistroConteudo.aulaSemRegistroNaData(a.disciplina, isoDate));
+    }
     // Hoje?
     if (d === today.getDate() && month === today.getMonth() && year === today.getFullYear()) {
       dayDiv.classList.add('today');
@@ -651,6 +654,19 @@ function renderCalendar() {
   }
 }
 
+// Contador do chip "Sem registro": quantas aulas sem registro de
+// habilidades existem no que está sendo exibido (dia, semana ou
+// histórico da turma), já considerando o filtro de turma.
+function atualizarContadorSemRegistro(total) {
+  const badge = document.getElementById('semRegistroCount');
+  if (!badge) return;
+  badge.textContent = String(total);
+  badge.classList.toggle('hidden', !(total > 0));
+  badge.title = total === 1
+    ? '1 aula sem registro de habilidades no período exibido'
+    : `${total} aulas sem registro de habilidades no período exibido`;
+}
+
 // --- Renderização das Aulas do Dia Selecionado ---
 function renderClassesForSelectedDay() {
   const container = document.getElementById('classesList');
@@ -688,8 +704,14 @@ function renderClassesForSelectedDay() {
       curr.setDate(curr.getDate() + 1);
     }
 
+    atualizarContadorSemRegistro(state.viewFilters.semRegistro
+      ? todasAulasSemanas.length
+      : RegistroConteudo.contarSemRegistro(todasAulasSemanas));
+
     if (todasAulasSemanas.length === 0) {
-      container.innerHTML = '<p class="empty-state">Nenhuma aula programada ou correspondente ao filtro para esta semana.</p>';
+      container.innerHTML = state.viewFilters.semRegistro
+        ? '<p class="empty-state">Nenhuma aula sem registro de habilidades nesta semana. 🎉</p>'
+        : '<p class="empty-state">Nenhuma aula programada ou correspondente ao filtro para esta semana.</p>';
     } else {
       // Ordenação Alfabética e Numérica pelo Nome da Turma (Ex: Turma 101, Turma 102, Turma A)
       todasAulasSemanas.sort((a, b) => {
@@ -711,8 +733,15 @@ function renderClassesForSelectedDay() {
     const classesToRender = getClassesObjForDate(state.selectedDate);
     const isoDate = formatDateIso(state.selectedDate);
 
+    atualizarContadorSemRegistro(state.viewFilters.semRegistro
+      ? classesToRender.length
+      : RegistroConteudo.contarSemRegistro(
+        classesToRender.map(disciplina => ({ disciplina: disciplina.disciplina, isoDate }))));
+
     if (classesToRender.length === 0) {
-      container.innerHTML = '<p class="empty-state">Nenhuma aula programada ou correspondente ao filtro para este dia.</p>';
+      container.innerHTML = state.viewFilters.semRegistro
+        ? '<p class="empty-state">Nenhuma aula sem registro de habilidades neste dia. 🎉</p>'
+        : '<p class="empty-state">Nenhuma aula programada ou correspondente ao filtro para este dia.</p>';
     } else {
       classesToRender.forEach((aulaConfig, index) => {
         container.appendChild(createClassForm(aulaConfig, dataStr, index, isoDate));
@@ -836,6 +865,9 @@ function getClassesObjForDate(dateObj) {
   let classesToRender = [...aulasFiltradas];
   if (state.viewFilters.turma) {
     classesToRender = classesToRender.filter(c => c.turma?.nome === state.viewFilters.turma || (c.nomeDisc && c.nomeDisc.includes(state.viewFilters.turma)));
+  }
+  if (state.viewFilters.semRegistro) {
+    classesToRender = classesToRender.filter(c => RegistroConteudo.aulaSemRegistroNaData(c.disciplina, isoDate));
   }
   return classesToRender;
 }
@@ -1065,7 +1097,7 @@ function createClassForm(aulaConfig, dataStr, index, isoDate) {
   div.innerHTML = `
     <div class="class-header" style="justify-content: flex-start; align-items: center; gap: 10px;">
       <div style="flex-grow: 1;">
-        <h3 class="class-title">${escapeHtml(turma.nome)} - ${escapeHtml(disciplina.nome)}</h3>
+        <h3 class="class-title">${escapeHtml(turma.nome)} - ${escapeHtml(disciplina.nome)}${RegistroConteudo.chamadaSemRegistro(chamadaExistente) ? '<span class="sem-registro-badge" title="Aula salva sem registro de habilidades">Sem registro</span>' : ''}</h3>
         <p class="class-meta">${escapeHtml(escolaNome)} • ${qtPeriodos} Período(s): ${escapeHtml(AulasPrevistas.formatarPeriodosComTurno(periodos, periodosDetalhes, turno))}</p>
       </div>
       <div class="dropdown" style="position: relative;">
@@ -2510,20 +2542,32 @@ window.initViewFilters = () => {
     trmSelect.innerHTML += `<option value="${escapeHtml(t)}">${escapeHtml(t)}</option>`;
   });
 
+  const chkSemRegistro = document.getElementById('chkSemRegistro');
+  const atualizarBotaoLimpar = () => {
+    btnClear.classList.toggle('hidden',
+      !state.viewFilters.turma && !state.viewFilters.semRegistro);
+  };
+
   // Listeners
   trmSelect.addEventListener('change', (e) => {
     state.viewFilters.turma = e.target.value;
-    if (state.viewFilters.turma) {
-      btnClear.classList.remove('hidden');
-    } else {
-      btnClear.classList.add('hidden');
-    }
+    atualizarBotaoLimpar();
     applyFiltersToViews();
   });
+
+  if (chkSemRegistro) {
+    chkSemRegistro.addEventListener('change', (e) => {
+      state.viewFilters.semRegistro = e.target.checked;
+      atualizarBotaoLimpar();
+      applyFiltersToViews();
+    });
+  }
 
   btnClear.addEventListener('click', () => {
     trmSelect.value = '';
     state.viewFilters.turma = '';
+    state.viewFilters.semRegistro = false;
+    if (chkSemRegistro) chkSemRegistro.checked = false;
     btnClear.classList.add('hidden');
     applyFiltersToViews();
   });
@@ -2624,8 +2668,17 @@ function renderHistoricalClassesForTurma() {
     currDateIter.setDate(currDateIter.getDate() + 1);
   }
 
+  atualizarContadorSemRegistro(RegistroConteudo.contarSemRegistro(todasAulasHistoricas));
+
+  if (state.viewFilters.semRegistro) {
+    todasAulasHistoricas = todasAulasHistoricas.filter(item =>
+      RegistroConteudo.aulaSemRegistroNaData(item.disciplina, item.isoDate));
+  }
+
   if (todasAulasHistoricas.length === 0) {
-    container.innerHTML = '<p class="empty-state">Nenhuma aula encontrada para esta turma no intervalo até hoje.</p>';
+    container.innerHTML = state.viewFilters.semRegistro
+      ? '<p class="empty-state">Nenhuma aula sem registro de habilidades para esta turma até hoje. 🎉</p>'
+      : '<p class="empty-state">Nenhuma aula encontrada para esta turma no intervalo até hoje.</p>';
     return;
   }
 

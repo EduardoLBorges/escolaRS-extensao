@@ -358,6 +358,83 @@ header h1 {
   box-shadow: none;
 }
 
+/* Filtro "Sem registro": mesma estética dos chips do modal do diário;
+   o checkbox fica oculto (mas focável) e o rótulo inteiro vira o chip. */
+.filtro-sem-registro-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  align-self: flex-start;
+  padding: 7px 14px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-main);
+  font-size: 0.9rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.2s ease;
+  user-select: none;
+}
+
+.filtro-sem-registro-chip:hover {
+  border-color: var(--primary);
+  transform: translateY(-1px);
+}
+
+.filtro-sem-registro-chip:has(input:checked) {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: white;
+}
+
+.filtro-sem-registro-chip:has(input:focus-visible) {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+.filtro-sem-registro-chip input[type="checkbox"] {
+  position: absolute;
+  opacity: 0;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  pointer-events: none;
+}
+
+.filtro-sem-registro-count {
+  min-width: 20px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: #fef3c7;
+  color: #92400e;
+  font-size: 0.78rem;
+  font-weight: 700;
+  line-height: 18px;
+  text-align: center;
+}
+
+.filtro-sem-registro-chip:has(input:checked) .filtro-sem-registro-count {
+  background: white;
+  color: var(--primary);
+}
+
+/* Selo no cartão da aula salva sem registro de habilidades */
+.sem-registro-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: 8px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: #fef3c7;
+  color: #92400e;
+  font-size: 0.75rem;
+  font-weight: 700;
+  vertical-align: middle;
+  white-space: nowrap;
+}
+
 /* Sidebar Calendar */
 .calendar-sidebar {
   background: var(--surface);

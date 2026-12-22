@@ -113,6 +113,12 @@
               <select id="filterTurma" class="form-control" style="padding: 6px;">
                 <option value="">Nenhuma turma selecionada...</option>
               </select>
+              <label class="filtro-sem-registro-chip"
+                title="Mostrar só aulas já salvas como &quot;Aula&quot; ou &quot;undefined&quot;, sem registro de habilidades">
+                <input type="checkbox" id="chkSemRegistro">
+                Sem registro
+                <span id="semRegistroCount" class="filtro-sem-registro-count hidden"></span>
+              </label>
               <button id="btnClearFilters" class="btn btn-sm hidden" style="background:#e2e8f0; color:#555;">Limpar
                 Visão</button>
             </div>
@@ -381,6 +387,7 @@
   <script src="../../utils/dom.js"></script>
   <script src="../../utils/aulasPrevistas.js"></script>
   <script src="../../utils/diarioClasse.js"></script>
+  <script src="../../utils/registroConteudo.js"></script>
   <script src="../../auth/authStorage.js"></script>
   <script src="../../auth/authManager.js"></script>
   <script src="../../api/escolaRS.js"></script>
