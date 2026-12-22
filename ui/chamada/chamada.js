@@ -857,6 +857,7 @@ function abrirAulaSemRegistro(isoDate, idTurma, idDisciplina) {
       String(btn.dataset.idDisciplina) === String(idDisciplina));
   const cartao = botao?.closest('.class-card');
   if (cartao) {
+    expandirCardAula(cartao);
     cartao.classList.add('sem-registro-destaque');
     cartao.scrollIntoView({ behavior: 'smooth', block: 'start' });
     cartao.querySelector('textarea')?.focus({ preventScroll: true });
@@ -919,7 +920,7 @@ function renderClassesForSelectedDay() {
       });
 
       todasAulasSemanas.forEach((item, index) => {
-        container.appendChild(createClassForm(item.aulaConfig, item.dataStr, index, item.isoDate));
+        container.appendChild(createClassForm(item.aulaConfig, item.dataStr, index, item.isoDate, { visao: 'semana' }));
       });
     }
   } else {
@@ -940,7 +941,7 @@ function renderClassesForSelectedDay() {
         : '<p class="empty-state">Nenhuma aula programada ou correspondente ao filtro para este dia.</p>';
     } else {
       classesToRender.forEach((aulaConfig, index) => {
-        container.appendChild(createClassForm(aulaConfig, dataStr, index, isoDate));
+        container.appendChild(createClassForm(aulaConfig, dataStr, index, isoDate, { visao: 'dia' }));
       });
     }
 
@@ -1137,9 +1138,65 @@ function formatarDataCard(isoDate) {
   return `${diaSemana}, ${dataFormatada}`;
 }
 
-function createClassForm(aulaConfig, dataStr, index, isoDate) {
+// Recolhe/expande só o corpo do cartão; cabeçalho (título, data/meta,
+// status, faltas e opções) continua visível para a varredura.
+function definirCardAulaRecolhido(cartao, recolhido) {
+  if (!cartao) return;
+  cartao.classList.toggle('recolhido', recolhido);
+
+  const corpo = cartao.querySelector('.class-card-body');
+  if (corpo) corpo.hidden = recolhido;
+
+  const botao = cartao.querySelector('.class-card-toggle');
+  if (botao) {
+    const acao = recolhido ? 'Expandir' : 'Recolher';
+    botao.setAttribute('aria-expanded', String(!recolhido));
+    botao.setAttribute('aria-label',
+      `${acao} cartão da aula ${botao.dataset.aula || ''}`.trim());
+    const rotulo = botao.querySelector('.class-card-toggle-label');
+    if (rotulo) rotulo.textContent = acao;
+  }
+}
+
+function expandirCardAula(cartao) {
+  definirCardAulaRecolhido(cartao, false);
+}
+
+// Mantém selo, borda lateral e resumo de faltas coerentes depois de
+// salvar/atualizar sem precisar re-renderizar a lista inteira.
+function atualizarResumoCardAula(cartao, chamada) {
+  if (!cartao) return;
+  const status = RegistroConteudo.statusChamada(chamada);
+
+  cartao.classList.remove('status-pendente', 'status-salva', 'status-sem-registro');
+  cartao.classList.add(`status-${status.codigo}`);
+  cartao.classList.toggle('completed', Boolean(chamada));
+  if (status.codigo !== 'sem-registro') {
+    cartao.classList.remove('sem-registro-destaque');
+  }
+
+  const selo = cartao.querySelector('.class-status-badge');
+  if (selo) {
+    selo.className = `class-status-badge class-status-badge--${status.codigo}`;
+    selo.textContent = status.rotulo;
+    selo.title = status.descricao;
+  }
+
+  const faltas = cartao.querySelector('.class-faltas-resumo');
+  if (faltas) {
+    const totalFaltas = RegistroConteudo.contarFaltas(chamada);
+    faltas.textContent = chamada
+      ? `• ${RegistroConteudo.resumoFaltas(chamada)}`
+      : '';
+    faltas.hidden = !chamada;
+    faltas.classList.toggle('tem-faltas', totalFaltas > 0);
+  }
+}
+
+function createClassForm(aulaConfig, dataStr, index, isoDate, opcoes = {}) {
   const div = document.createElement('div');
   div.className = 'class-card';
+  const visao = opcoes.visao || 'dia';
 
   const { turma, disciplina, escolaNome, periodos, periodosDetalhes, turno } = aulaConfig;
 
@@ -1152,14 +1209,19 @@ function createClassForm(aulaConfig, dataStr, index, isoDate) {
     chamadaExistente = disciplina.chamadas.find(c => normalizeDateStr(c.data) === isoDate);
   }
 
+  const statusCard = RegistroConteudo.statusChamada(chamadaExistente);
+  const totalFaltasCard = RegistroConteudo.contarFaltas(chamadaExistente);
+  const recolhidoInicial = RegistroConteudo.deveRecolherCard(chamadaExistente, visao);
+  div.classList.add(`status-${statusCard.codigo}`);
   if (chamadaExistente) {
     div.classList.add('completed');
   }
+  if (recolhidoInicial) {
+    div.classList.add('recolhido');
+  }
 
   const matriculasComFalta = new Set(
-    chamadaExistente && chamadaExistente.alunoFaltas
-      ? chamadaExistente.alunoFaltas.map(af => af.matricula)
-      : []
+    RegistroConteudo.matriculasComFalta(chamadaExistente).map(String)
   );
 
   const registroConteudo = chamadaExistente ? chamadaExistente.registroConteudo : '';
@@ -1193,7 +1255,7 @@ function createClassForm(aulaConfig, dataStr, index, isoDate) {
     let isFalta = false;
 
     if (chamadaExistente) {
-      isFalta = matriculasComFalta.has(aluno.matricula);
+      isFalta = matriculasComFalta.has(String(aluno.matricula));
     } else {
       isFalta = isInfrequente;
     }
@@ -1298,12 +1360,28 @@ function createClassForm(aulaConfig, dataStr, index, isoDate) {
   }
   // --- Fim slider ---
 
+  const corpoCardId = `class-card-body-${index}-${isoDate}`;
+  const nomeAulaCard = `${turma.nome} - ${disciplina.nome}`;
+  const acaoToggleCard = recolhidoInicial ? 'Expandir' : 'Recolher';
+  // Na visão de dia o cartão fica expandido como antes, sem controle.
+  // Semana/histórico ganham o controle; pendente começa expandido.
+  const toggleCardHtml = visao === 'dia' ? '' : `
+      <button type="button" class="class-card-toggle"
+        aria-expanded="${String(!recolhidoInicial)}"
+        aria-controls="${escapeHtml(corpoCardId)}"
+        aria-label="${acaoToggleCard} cartão da aula ${escapeHtml(nomeAulaCard)}"
+        data-aula="${escapeHtml(nomeAulaCard)}">
+        <span class="class-card-toggle-label">${acaoToggleCard}</span>
+        <i data-lucide="chevron-down"></i>
+      </button>`;
+
   div.innerHTML = `
     <div class="class-header" style="justify-content: flex-start; align-items: center; gap: 10px;">
-      <div style="flex-grow: 1;">
-        <h3 class="class-title">${escapeHtml(turma.nome)} - ${escapeHtml(disciplina.nome)}${RegistroConteudo.chamadaSemRegistro(chamadaExistente) ? '<span class="sem-registro-badge" title="Aula salva sem registro de habilidades">Sem registro</span>' : ''}</h3>
-        <p class="class-meta">${escapeHtml(formatarDataCard(isoDate))} • ${escapeHtml(escolaNome)} • ${qtPeriodos} Período(s): ${escapeHtml(AulasPrevistas.formatarPeriodosComTurno(periodos, periodosDetalhes, turno))}</p>
+      <div style="flex-grow: 1; min-width: 0;">
+        <h3 class="class-title"><span>${escapeHtml(turma.nome)} - ${escapeHtml(disciplina.nome)}</span><span class="class-status-badge class-status-badge--${statusCard.codigo}" title="${escapeHtml(statusCard.descricao)}">${escapeHtml(statusCard.rotulo)}</span></h3>
+        <p class="class-meta">${escapeHtml(formatarDataCard(isoDate))} • ${escapeHtml(escolaNome)} • ${qtPeriodos} Período(s): ${escapeHtml(AulasPrevistas.formatarPeriodosComTurno(periodos, periodosDetalhes, turno))} <span class="class-faltas-resumo${totalFaltasCard > 0 ? ' tem-faltas' : ''}"${chamadaExistente ? '' : ' hidden'}>${chamadaExistente ? `• ${escapeHtml(RegistroConteudo.resumoFaltas(chamadaExistente))}` : ''}</span></p>
       </div>
+      ${toggleCardHtml}
       <div class="dropdown" style="position: relative;">
         <button type="button" class="btn-icon dropdown-toggle" title="Opções" style="background:transparent; border:none; color:var(--text-muted);">
           <i data-lucide="more-vertical"></i>
@@ -1318,6 +1396,7 @@ function createClassForm(aulaConfig, dataStr, index, isoDate) {
         </div>
       </div>
     </div>
+    <div class="class-card-body" id="${escapeHtml(corpoCardId)}"${recolhidoInicial ? ' hidden' : ''}>
     ${sliderHtml}
     <div class="form-group">
       <label>Conteúdo da Aula</label>
@@ -1345,7 +1424,15 @@ function createClassForm(aulaConfig, dataStr, index, isoDate) {
         ${textBtnEnvio}
       </button>
     </div>
+    </div>
   `;
+
+  const toggleCard = div.querySelector('.class-card-toggle');
+  if (toggleCard) {
+    toggleCard.addEventListener('click', () => {
+      definirCardAulaRecolhido(div, !div.classList.contains('recolhido'));
+    });
+  }
 
   // Event Listener do slider (auto-fill)
   div.querySelectorAll('.plano-chip').forEach(chip => {
@@ -1438,8 +1525,10 @@ function createClassForm(aulaConfig, dataStr, index, isoDate) {
       wrapper.scrollLeft = startScrollLeft - walk;
     });
 
-    // Auto-scroll para a primeira aula não utilizada
+    // Auto-scroll para a primeira aula não utilizada. Cartão recolhido
+    // não tem geometria útil; o slider volta ao início ao expandir.
     setTimeout(() => {
+      if (div.classList.contains('recolhido')) return;
       const firstUnused = wrapper.querySelector('.plano-chip:not(.used-chip)');
       if (firstUnused) {
         const wrapperRect = wrapper.getBoundingClientRect();
@@ -1569,10 +1658,14 @@ window.submitAttendance = async (formIndex, idTurma, idDisciplina, qtPeriodos, d
 
     showToast('Chamada registrada com sucesso!', 'success');
 
-    // Atualiza imediatamente a visualização do Card para estado completo
+    // Atualiza imediatamente status/faltas do cartão, sem recolhê-lo:
+    // quem acabou de salvar continua vendo o formulário para conferir.
     const card = btn.closest('.class-card');
     if (card) {
-      card.classList.add('completed');
+      atualizarResumoCardAula(card, {
+        registroConteudo: conteudo,
+        alunoFaltas: alunoFaltas
+      });
       card.classList.remove('has-changes');
     }
 
@@ -2922,7 +3015,7 @@ function renderHistoricalClassesForTurma() {
   todasAulasHistoricas.sort((a, b) => new Date(b.isoDate) - new Date(a.isoDate));
 
   todasAulasHistoricas.forEach((item, idx) => {
-    container.appendChild(createClassForm(item, item.dataStr, idx, item.isoDate));
+    container.appendChild(createClassForm(item, item.dataStr, idx, item.isoDate, { visao: 'historico' }));
   });
 }
 

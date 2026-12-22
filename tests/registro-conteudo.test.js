@@ -213,3 +213,90 @@ test('agrupa por turma, busca sem acento e resume pendências', () => {
   assert.deepEqual({ ...R.resumirSemRegistro(itens) }, { total: 6, turmas: 2 });
   assert.deepEqual({ ...R.resumirSemRegistro([]) }, { total: 0, turmas: 0 });
 });
+
+test('status do cartão distingue pendente, salva e sem registro', () => {
+  const R = loadModule();
+  assert.deepEqual({ ...R.statusChamada(null) }, {
+    codigo: 'pendente',
+    rotulo: 'Pendente',
+    descricao: 'Chamada ainda não salva',
+  });
+  assert.equal(R.statusChamada({ registroConteudo: 'Aula' }).codigo, 'sem-registro');
+  assert.equal(R.statusChamada({ registroConteudo: 'undefined' }).rotulo, 'Sem registro');
+  assert.equal(R.statusChamada({ registroConteudo: 'Leis de Newton' }).codigo, 'salva');
+  assert.equal(R.statusChamada({ registroConteudo: 'Leis de Newton' }).rotulo, 'Salva');
+});
+
+test('resumo de faltas aceita lista da API e estado local completo', () => {
+  const R = loadModule();
+
+  // Sem chamada salva não há resumo no cabeçalho.
+  assert.equal(R.resumoFaltas(null), '');
+  assert.equal(R.contarFaltas(null), 0);
+
+  // API: alunoFaltas lista só quem faltou; duplicidade conta uma vez.
+  const daApi = {
+    registroConteudo: 'Óptica',
+    alunoFaltas: [{ matricula: 1 }, { matricula: 2 }, { matricula: '2' }],
+  };
+  assert.deepEqual([...R.matriculasComFalta(daApi)], [1, 2]);
+  assert.equal(R.resumoFaltas(daApi), '2 faltas');
+
+  // Estado local após salvar: todos os alunos, falta marcada em `faltas`.
+  const local = {
+    registroConteudo: 'Óptica',
+    alunoFaltas: [
+      { matricula: 1, ausenciaFisica: false },
+      { matricula: 2, faltas: [1, 2], faltasJustificadas: { 1: false, 2: false } },
+      { matricula: 3, faltas: [] },
+    ],
+  };
+  assert.deepEqual([...R.matriculasComFalta(local)], [2]);
+  assert.equal(R.resumoFaltas(local), '1 falta');
+
+  // Chamada salva sem faltas confirma de relance: "Sem faltas".
+  assert.equal(R.resumoFaltas({ registroConteudo: 'Óptica', alunoFaltas: [] }), 'Sem faltas');
+  assert.equal(R.resumoFaltas({ registroConteudo: 'Aula' }), 'Sem faltas');
+});
+
+test('só cartão salvo recolhe, e só na semana/histórico', () => {
+  const R = loadModule();
+  const salva = { registroConteudo: 'Termodinâmica' };
+  const semRegistro = { registroConteudo: 'Aula' };
+
+  assert.equal(R.deveRecolherCard(salva, 'semana'), true);
+  assert.equal(R.deveRecolherCard(salva, 'historico'), true);
+  assert.equal(R.deveRecolherCard(semRegistro, 'historico'), true);
+  assert.equal(R.deveRecolherCard(salva, 'dia'), false);
+  assert.equal(R.deveRecolherCard(null, 'semana'), false);
+  assert.equal(R.deveRecolherCard(null, 'historico'), false);
+  assert.equal(R.deveRecolherCard(salva, undefined), false);
+});
+
+test('cartão expõe status, faltas e controle acessível de recolher', () => {
+  const js = fs.readFileSync(path.join(ROOT, 'ui/chamada/chamada.js'), 'utf8');
+  const css = fs.readFileSync(path.join(ROOT, 'ui/chamada/chamada.css'), 'utf8');
+
+  // Visões passam o contexto; dia mantém o cartão expandido.
+  assert.match(js, /createClassForm\(item\.aulaConfig, item\.dataStr, index, item\.isoDate, \{ visao: 'semana' \}\)/);
+  assert.match(js, /createClassForm\(aulaConfig, dataStr, index, isoDate, \{ visao: 'dia' \}\)/);
+  assert.match(js, /createClassForm\(item, item\.dataStr, idx, item\.isoDate, \{ visao: 'historico' \}\)/);
+
+  // Um selo de status só, resumo de faltas e corpo recolhível.
+  assert.match(js, /class-status-badge class-status-badge--\$\{statusCard\.codigo\}/);
+  assert.match(js, /class-faltas-resumo/);
+  assert.match(js, /class-card-body/);
+  assert.match(js, /class-card-toggle/);
+  assert.match(js, /aria-expanded=/);
+  assert.match(js, /aria-controls=/);
+  assert.doesNotMatch(js, /class-title[^`]*sem-registro-badge/);
+
+  // Abrir pendência da lista global expande antes de destacar/focar.
+  assert.match(js, /expandirCardAula\(cartao\);\s+cartao\.classList\.add\('sem-registro-destaque'\)/);
+
+  // Borda lateral por status e corpo oculto quando recolhido.
+  assert.match(css, /\.class-card\.status-pendente/);
+  assert.match(css, /\.class-card\.status-salva/);
+  assert.match(css, /\.class-card\.status-sem-registro/);
+  assert.match(css, /\.class-card-body\[hidden\]/);
+});

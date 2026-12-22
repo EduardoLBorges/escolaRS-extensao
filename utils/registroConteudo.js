@@ -31,6 +31,94 @@ const RegistroConteudo = (() => {
     return conteudoSemRegistro(chamada.registroConteudo);
   }
 
+  /**
+   * Status único do cartão da aula. "Sem registro" é uma chamada salva,
+   * mas sem registro de habilidades/conteúdo; por isso substitui o selo
+   * "Salva" em vez de aparecer ao lado dele.
+   */
+  function statusChamada(chamada) {
+    if (!chamada || typeof chamada !== 'object') {
+      return {
+        codigo: 'pendente',
+        rotulo: 'Pendente',
+        descricao: 'Chamada ainda não salva',
+      };
+    }
+    if (chamadaSemRegistro(chamada)) {
+      return {
+        codigo: 'sem-registro',
+        rotulo: 'Sem registro',
+        descricao: 'Aula salva sem registro de habilidades',
+      };
+    }
+    return {
+      codigo: 'salva',
+      rotulo: 'Salva',
+      descricao: 'Chamada salva com registro de habilidades',
+    };
+  }
+
+  /**
+   * Matrículas com falta numa chamada salva.
+   *
+   * A API lista em `alunoFaltas` os alunos com faltas, enquanto o estado
+   * local logo após salvar guarda todos os alunos e marca as faltas no
+   * array `faltas`. Quando há esse detalhe, só contam entradas com
+   * períodos de falta; sem detalhe, vale a lista da API. Duplicidades da
+   * mesma matrícula contam uma vez.
+   */
+  function matriculasComFalta(chamada) {
+    if (!chamada || typeof chamada !== 'object' || !Array.isArray(chamada.alunoFaltas)) {
+      return [];
+    }
+
+    const entradas = chamada.alunoFaltas.filter(item =>
+      item && typeof item === 'object' &&
+      item.matricula !== undefined && item.matricula !== null && item.matricula !== '');
+    const temDetalheFaltas = entradas.some(item =>
+      Array.isArray(item.faltas) ||
+      (item.faltasJustificadas && typeof item.faltasJustificadas === 'object' &&
+        Object.keys(item.faltasJustificadas).length > 0));
+    const comFalta = temDetalheFaltas
+      ? entradas.filter(item =>
+        (Array.isArray(item.faltas) && item.faltas.length > 0) ||
+        (!Array.isArray(item.faltas) && item.faltasJustificadas &&
+          typeof item.faltasJustificadas === 'object' &&
+          Object.keys(item.faltasJustificadas).length > 0))
+      : entradas;
+
+    const vistas = new Set();
+    return comFalta
+      .map(item => item.matricula)
+      .filter(matricula => {
+        const chave = String(matricula);
+        if (vistas.has(chave)) return false;
+        vistas.add(chave);
+        return true;
+      });
+  }
+
+  function contarFaltas(chamada) {
+    return matriculasComFalta(chamada).length;
+  }
+
+  // Resumo para o cabeçalho do cartão. Sem chamada salva não há resumo;
+  // com chamada salva, zero faltas aparece como "Sem faltas" para o
+  // professor confirmar de relance que a frequência foi registrada.
+  function resumoFaltas(chamada) {
+    if (!chamada || typeof chamada !== 'object') return '';
+    const total = contarFaltas(chamada);
+    if (total === 0) return 'Sem faltas';
+    return total === 1 ? '1 falta' : `${total} faltas`;
+  }
+
+  // Semana e histórico são visões de varredura: cartão já salvo começa
+  // recolhido. Dia é visão de trabalho e pendente sempre começa aberto.
+  function deveRecolherCard(chamada, visao) {
+    return Boolean(chamada && typeof chamada === 'object' &&
+      (visao === 'semana' || visao === 'historico'));
+  }
+
   function normalizarData(valor) {
     if (!valor) return '';
     let texto = String(valor).trim();
@@ -253,6 +341,11 @@ const RegistroConteudo = (() => {
     normalizarConteudo,
     conteudoSemRegistro,
     chamadaSemRegistro,
+    statusChamada,
+    matriculasComFalta,
+    contarFaltas,
+    resumoFaltas,
+    deveRecolherCard,
     normalizarData,
     chamadaNaData,
     aulaSemRegistroNaData,
