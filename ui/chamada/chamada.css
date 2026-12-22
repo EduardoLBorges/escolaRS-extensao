@@ -358,6 +358,64 @@ header h1 {
   box-shadow: none;
 }
 
+/* Bloco "Pendências de registro": agrupa o total global e as duas
+   ações (filtrar o período exibido ou abrir a lista global). */
+.pendencias-registro {
+  border: 1px solid #fde68a;
+  background: #fffbeb;
+  border-radius: var(--radius-lg);
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.pendencias-registro-cabecalho {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.pendencias-registro-titulo {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 700;
+  font-size: 0.9rem;
+  color: #92400e;
+}
+
+.pendencias-registro-titulo svg {
+  width: 16px;
+  height: 16px;
+}
+
+.pendencias-registro-total {
+  min-width: 24px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: #f59e0b;
+  color: white;
+  font-size: 0.85rem;
+  font-weight: 800;
+  line-height: 20px;
+  text-align: center;
+}
+
+.pendencias-registro-ajuda {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 0.82rem;
+  line-height: 1.35;
+}
+
+.pendencias-registro-acoes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
 /* Filtro "Sem registro": mesma estética dos chips do modal do diário;
    o checkbox fica oculto (mas focável) e o rótulo inteiro vira o chip. */
 .filtro-sem-registro-chip {
@@ -609,12 +667,54 @@ header h1 {
   outline-offset: 2px;
 }
 
-/* Lista global "Todas sem registro": linhas compactas clicáveis que
-   levam ao cartão da aula no dia correspondente. */
+/* Lista global "Todas sem registro": resumo, busca e grupos por
+   turma/disciplina com linhas compactas clicáveis que levam ao
+   cartão da aula no dia correspondente. */
 .todas-sem-registro-resumo {
   color: var(--text-muted);
-  font-size: 0.92rem;
-  margin-bottom: 14px;
+  font-size: 0.95rem;
+  margin-bottom: 12px;
+}
+
+.todas-sem-registro-resumo strong {
+  color: var(--text-main);
+}
+
+.todas-sem-registro-busca {
+  width: 100%;
+  box-sizing: border-box;
+  margin-bottom: 16px;
+}
+
+.todas-sem-registro-grupo {
+  margin-bottom: 20px;
+}
+
+.todas-sem-registro-grupo-cabecalho {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+  font-weight: 700;
+  font-size: 1rem;
+}
+
+.todas-sem-registro-grupo-count {
+  min-width: 20px;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: #fef3c7;
+  color: #92400e;
+  font-size: 0.78rem;
+  font-weight: 700;
+  line-height: 18px;
+  text-align: center;
+}
+
+.todas-sem-registro-grupo-escola {
+  color: var(--text-muted);
+  font-size: 0.85rem;
+  font-weight: 500;
 }
 
 .todas-sem-registro-lista {

@@ -163,5 +163,45 @@ test('tela de chamadas carrega o módulo e expõe os chips do filtro', () => {
   assert.match(html, /id="semRegistroCount"/);
   assert.match(html, /id="chkTodasSemRegistro"/);
   assert.match(html, /id="todasSemRegistroCount"/);
-  assert.match(html, /Todas sem registro/);
+  assert.match(html, /Pendências de registro/);
+  assert.match(html, /id="pendenciasRegistroTotal"/);
+  assert.match(html, /Neste período/);
+  assert.match(html, />\s*Todas\s*</);
+});
+
+test('agrupa por turma, busca sem acento e resume pendências', () => {
+  const R = loadModule();
+  const item = (turmaId, turmaNome, disciplinaId, disciplinaNome, isoDate, escolaNome = 'Escola A') =>
+    ({ turmaId, turmaNome, disciplinaId, disciplinaNome, isoDate, escolaNome, periodos: [1], qtPeriodos: 1 });
+  const itens = [
+    item(1, '101M', 10, 'Física', '2026-03-02'),
+    item(1, '101M', 10, 'Física', '2026-03-09'),
+    item(1, '101M', 11, 'Projeto Integrador', '2026-03-05'),
+    item(2, '102M', 10, 'Física', '2026-03-03'),
+    item(2, '102M', 10, 'Física', '2026-03-04'),
+    item(2, '102M', 10, 'Física', '2026-03-06'),
+  ];
+
+  // Mais pendências primeiro; dentro do grupo, mais recentes primeiro.
+  const grupos = R.agruparSemRegistroPorTurma(itens);
+  assert.deepEqual(
+    [...grupos.map(g => [g.turmaNome, g.disciplinaNome, g.total])],
+    [['102M', 'Física', 3], ['101M', 'Física', 2], ['101M', 'Projeto Integrador', 1]]
+  );
+  assert.deepEqual([...grupos[0].itens.map(i => i.isoDate)],
+    ['2026-03-06', '2026-03-04', '2026-03-03']);
+  assert.deepEqual([...R.agruparSemRegistroPorTurma(null)], []);
+
+  // Busca por turma/disciplina/data, sem acento e com vários termos.
+  assert.equal(R.filtrarSemRegistro(itens, '').length, 6);
+  assert.equal(R.filtrarSemRegistro(itens, 'fisica').length, 5);
+  assert.equal(R.filtrarSemRegistro(itens, '101 fisica').length, 2);
+  assert.equal(R.filtrarSemRegistro(itens, '02/03').length, 1);
+  assert.equal(R.filtrarSemRegistro(itens, '2026-03-09').length, 1);
+  assert.equal(R.filtrarSemRegistro(itens, 'quimica').length, 0);
+  assert.deepEqual([...R.filtrarSemRegistro(null, '101')], []);
+
+  // Resumo: mesma turma em duas disciplinas conta uma turma só.
+  assert.deepEqual({ ...R.resumirSemRegistro(itens) }, { total: 6, turmas: 2 });
+  assert.deepEqual({ ...R.resumirSemRegistro([]) }, { total: 0, turmas: 0 });
 });

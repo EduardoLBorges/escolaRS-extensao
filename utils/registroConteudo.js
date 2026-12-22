@@ -160,6 +160,95 @@ const RegistroConteudo = (() => {
     });
   }
 
+  // Busca sem acento/caixa: "fisica" acha "Física", "101" acha a turma.
+  function normalizarBusca(valor) {
+    return String(valor ?? '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .trim();
+  }
+
+  function textoBuscavel(item) {
+    const [ano, mes, dia] = String(item?.isoDate || '').split('-');
+    const dataBr = ano && mes && dia ? `${dia}/${mes}/${ano}` : '';
+    return normalizarBusca([
+      item?.turmaNome,
+      item?.disciplinaNome,
+      item?.escolaNome,
+      item?.isoDate,
+      dataBr,
+      dia && mes ? `${dia}/${mes}` : '',
+      ano,
+    ].filter(Boolean).join(' '));
+  }
+
+  /**
+   * Filtra a lista global por turma/disciplina/escola/data enquanto o
+   * professor digita. Vários termos valem como "e" (ex.: "101 fisica",
+   * "fisica 02/03"). Termo vazio devolve a lista inteira.
+   */
+  function filtrarSemRegistro(itens, termo) {
+    if (!Array.isArray(itens)) return [];
+    const termos = normalizarBusca(termo).split(/\s+/).filter(Boolean);
+    if (termos.length === 0) return [...itens];
+    return itens.filter(item => {
+      const texto = textoBuscavel(item);
+      return termos.every(parte => texto.includes(parte));
+    });
+  }
+
+  /**
+   * Agrupa a lista global por turma/disciplina para atacar uma turma
+   * por vez. Grupos com mais pendências primeiro (desempate alfabético
+   * por turma/disciplina); dentro do grupo, mais recentes primeiro.
+   */
+  function agruparSemRegistroPorTurma(itens) {
+    if (!Array.isArray(itens)) return [];
+    const grupos = new Map();
+    itens.forEach(item => {
+      const chave = `${item?.escolaNome || ''}|${item?.turmaId ?? item?.turmaNome}|${item?.disciplinaId ?? item?.disciplinaNome}`;
+      if (!grupos.has(chave)) {
+        grupos.set(chave, {
+          escolaNome: item?.escolaNome || '',
+          turmaId: item?.turmaId,
+          turmaNome: item?.turmaNome || '',
+          disciplinaId: item?.disciplinaId,
+          disciplinaNome: item?.disciplinaNome || '',
+          itens: [],
+        });
+      }
+      grupos.get(chave).itens.push(item);
+    });
+
+    const ordenados = [...grupos.values()];
+    ordenados.forEach(grupo => {
+      grupo.itens.sort((a, b) => b.isoDate.localeCompare(a.isoDate));
+      grupo.total = grupo.itens.length;
+    });
+    return ordenados.sort((a, b) => {
+      if (b.total !== a.total) return b.total - a.total;
+      const porTurma = a.turmaNome.localeCompare(b.turmaNome, undefined, {
+        numeric: true,
+        sensitivity: 'base',
+      });
+      if (porTurma !== 0) return porTurma;
+      return a.disciplinaNome.localeCompare(b.disciplinaNome, undefined, {
+        numeric: true,
+        sensitivity: 'base',
+      });
+    });
+  }
+
+  // Resumo da lista global: total de pendências e turmas distintas
+  // (mesma turma em disciplinas diferentes conta uma turma só).
+  function resumirSemRegistro(itens) {
+    if (!Array.isArray(itens)) return { total: 0, turmas: 0 };
+    const turmas = new Set(itens.map(item =>
+      `${item?.escolaNome || ''}|${item?.turmaId ?? item?.turmaNome}`));
+    return { total: itens.length, turmas: turmas.size };
+  }
+
   return {
     normalizarConteudo,
     conteudoSemRegistro,
@@ -169,6 +258,10 @@ const RegistroConteudo = (() => {
     aulaSemRegistroNaData,
     contarSemRegistro,
     listarTodasSemRegistro,
+    normalizarBusca,
+    filtrarSemRegistro,
+    agruparSemRegistroPorTurma,
+    resumirSemRegistro,
   };
 })();
 

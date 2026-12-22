@@ -18,7 +18,7 @@ let state = {
   diasLetivos: [],
   currentDateDL: new Date(),
   selectedDateDL: null,
-  viewFilters: { escola: '', turma: '', semRegistro: false, todasSemRegistro: false },
+  viewFilters: { escola: '', turma: '', semRegistro: false, todasSemRegistro: false, buscaSemRegistro: '' },
   isWeekView: false,
   aulasPrevistasUltimoFoco: null,
   diarioClasseUltimoFoco: null,
@@ -654,7 +654,7 @@ function renderCalendar() {
   }
 }
 
-// Contador do chip "Sem registro": quantas aulas sem registro de
+// Contador do chip "Neste período": quantas aulas sem registro de
 // habilidades existem no que está sendo exibido (dia, semana ou
 // histórico da turma), já considerando o filtro de turma.
 function atualizarContadorSemRegistro(total) {
@@ -669,22 +669,29 @@ function atualizarContadorSemRegistro(total) {
   atualizarContadorTodasSemRegistro();
 }
 
-// Contador do chip "Todas sem registro": total global dos dados
-// sincronizados, independente de dia/semana/turma exibidos.
+// Contador do chip "Todas" e total em destaque no bloco
+// "Pendências de registro": total global dos dados sincronizados,
+// independente de dia/semana/turma exibidos.
 function atualizarContadorTodasSemRegistro(total) {
-  const badge = document.getElementById('todasSemRegistroCount');
-  if (!badge) return;
   const quantidade = typeof total === 'number'
     ? total
     : RegistroConteudo.listarTodasSemRegistro(state.escolas, state.ignorados).length;
-  badge.textContent = String(quantidade);
-  badge.classList.toggle('hidden', !(quantidade > 0));
-  badge.title = quantidade === 1
+  const rotulo = quantidade === 1
     ? '1 aula sem registro de habilidades em todas as turmas'
     : `${quantidade} aulas sem registro de habilidades em todas as turmas`;
+  ['todasSemRegistroCount', 'pendenciasRegistroTotal'].forEach(id => {
+    const badge = document.getElementById(id);
+    if (!badge) return;
+    badge.textContent = String(quantidade);
+    badge.classList.toggle('hidden', !(quantidade > 0));
+    badge.title = rotulo;
+  });
 }
 
 // --- Lista global: todas as aulas sem registro ---
+// Resumo no topo, busca por turma/disciplina/data e grupos por
+// turma/disciplina (mais pendências primeiro) para atacar uma turma
+// por vez. A busca só re-renderiza os resultados, sem perder o foco.
 function renderTodasSemRegistro() {
   const container = document.getElementById('classesList');
   const itens = RegistroConteudo.listarTodasSemRegistro(state.escolas, state.ignorados);
@@ -693,11 +700,52 @@ function renderTodasSemRegistro() {
     `Todas as aulas sem registro <span class="text-primary">(${itens.length})</span>`;
 
   if (itens.length === 0) {
+    state.viewFilters.buscaSemRegistro = '';
     container.innerHTML = '<p class="empty-state">Nenhuma aula sem registro de habilidades em todas as turmas. 🎉</p>';
     return;
   }
 
-  const linhas = itens.map(item => {
+  container.innerHTML = `
+    <p class="todas-sem-registro-resumo" id="todasSemRegistroResumo"></p>
+    <input type="search" id="buscaSemRegistro" class="form-control todas-sem-registro-busca"
+      placeholder="Buscar por turma, disciplina ou data (ex.: 101, Física, 02/03)"
+      aria-label="Buscar nas aulas sem registro"
+      value="${escapeHtml(state.viewFilters.buscaSemRegistro)}">
+    <div id="todasSemRegistroResultados"></div>`;
+
+  const busca = document.getElementById('buscaSemRegistro');
+  busca.addEventListener('input', () => {
+    state.viewFilters.buscaSemRegistro = busca.value;
+    renderResultadosTodasSemRegistro(itens);
+  });
+
+  renderResultadosTodasSemRegistro(itens);
+}
+
+function renderResultadosTodasSemRegistro(itens) {
+  const termo = state.viewFilters.buscaSemRegistro || '';
+  const filtrados = RegistroConteudo.filtrarSemRegistro(itens, termo);
+  const resumo = RegistroConteudo.resumirSemRegistro(filtrados);
+  const buscando = termo.trim().length > 0;
+
+  const resumoEl = document.getElementById('todasSemRegistroResumo');
+  if (resumoEl) {
+    const pendencias = resumo.total === 1 ? '1 pendência' : `${resumo.total} pendências`;
+    const turmas = resumo.turmas === 1 ? '1 turma' : `${resumo.turmas} turmas`;
+    resumoEl.innerHTML = buscando
+      ? `<strong>${pendencias}</strong> de ${itens.length} · <strong>${turmas}</strong> para “${escapeHtml(termo.trim())}”. Clique numa aula para abrir o cartão dela e corrigir o registro.`
+      : `<strong>${pendencias}</strong> · <strong>${turmas}</strong>, de todo o período sincronizado, agrupadas por turma (mais pendências primeiro). Clique numa aula para abrir o cartão dela e corrigir o registro.`;
+  }
+
+  const resultados = document.getElementById('todasSemRegistroResultados');
+  if (!resultados) return;
+
+  if (filtrados.length === 0) {
+    resultados.innerHTML = `<p class="empty-state">Nenhuma aula sem registro encontrada para “${escapeHtml(termo.trim())}”. Tente outra turma, disciplina ou data.</p>`;
+    return;
+  }
+
+  const linha = (item) => {
     const [ano, mes, dia] = item.isoDate.split('-');
     const data = new Date(Number(ano), Number(mes) - 1, Number(dia), 12);
     const dataStr = data.toLocaleDateString('pt-BR', {
@@ -710,7 +758,6 @@ function renderTodasSemRegistro() {
     );
     const meta = [
       dataStr,
-      item.escolaNome,
       `${item.qtPeriodos} Período(s): ${periodos}`,
     ].filter(Boolean).join(' • ');
     return `
@@ -725,17 +772,21 @@ function renderTodasSemRegistro() {
         </span>
         <span class="todas-sem-registro-abrir">Abrir aula →</span>
       </button>`;
-  }).join('');
+  };
 
-  container.innerHTML = `
-    <p class="todas-sem-registro-resumo">
-      ${itens.length === 1 ? '1 aula' : `${itens.length} aulas`} sem registro de habilidades,
-      de todas as turmas e de todo o período sincronizado, mais recentes primeiro.
-      Clique numa aula para abrir o cartão dela e corrigir o registro.
-    </p>
-    <div class="todas-sem-registro-lista">${linhas}</div>`;
+  resultados.innerHTML = RegistroConteudo.agruparSemRegistroPorTurma(filtrados)
+    .map(grupo => `
+      <section class="todas-sem-registro-grupo">
+        <div class="todas-sem-registro-grupo-cabecalho">
+          <span>${escapeHtml(grupo.turmaNome)} - ${escapeHtml(grupo.disciplinaNome)}</span>
+          <span class="todas-sem-registro-grupo-count" title="${grupo.total === 1 ? '1 pendência nesta turma' : `${grupo.total} pendências nesta turma`}">${grupo.total}</span>
+          ${grupo.escolaNome ? `<span class="todas-sem-registro-grupo-escola">${escapeHtml(grupo.escolaNome)}</span>` : ''}
+        </div>
+        <div class="todas-sem-registro-lista">${grupo.itens.map(linha).join('')}</div>
+      </section>`)
+    .join('');
 
-  container.querySelectorAll('.todas-sem-registro-item').forEach(botao => {
+  resultados.querySelectorAll('.todas-sem-registro-item').forEach(botao => {
     botao.addEventListener('click', () => abrirAulaSemRegistro(
       botao.dataset.isoDate,
       botao.dataset.idTurma,
@@ -2664,7 +2715,7 @@ window.initViewFilters = () => {
   };
   atualizarContadorTodasSemRegistro();
 
-  // Listeners. "Todas sem registro" é uma visão global própria: ao
+  // Listeners. "Todas" é uma visão global própria: ao
   // ativá-la, turma/semana deixam de limitar a lista; escolher turma,
   // semana ou o filtro do período sai da visão global.
   trmSelect.addEventListener('change', (e) => {
@@ -2704,6 +2755,7 @@ window.initViewFilters = () => {
     state.viewFilters.turma = '';
     state.viewFilters.semRegistro = false;
     state.viewFilters.todasSemRegistro = false;
+    state.viewFilters.buscaSemRegistro = '';
     if (chkSemRegistro) chkSemRegistro.checked = false;
     if (chkTodasSemRegistro) chkTodasSemRegistro.checked = false;
     btnClear.classList.add('hidden');
