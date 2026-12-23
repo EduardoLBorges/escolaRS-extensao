@@ -18,7 +18,7 @@ let state = {
   diasLetivos: [],
   currentDateDL: new Date(),
   selectedDateDL: null,
-  viewFilters: { escola: '', turma: '' },
+  viewFilters: { escola: '', turma: '', semRegistro: false, todasSemRegistro: false, buscaSemRegistro: '' },
   isWeekView: false,
   aulasPrevistasUltimoFoco: null,
   diarioClasseUltimoFoco: null,
@@ -587,6 +587,9 @@ function renderCalendar() {
     if (state.viewFilters.turma) {
       aulasFiltradas = aulasFiltradas.filter(a => a.turma?.nome === state.viewFilters.turma || (a.nomeDisc && a.nomeDisc.includes(state.viewFilters.turma)));
     }
+    if (state.viewFilters.semRegistro) {
+      aulasFiltradas = aulasFiltradas.filter(a => RegistroConteudo.aulaSemRegistroNaData(a.disciplina, isoDate));
+    }
     // Hoje?
     if (d === today.getDate() && month === today.getMonth() && year === today.getFullYear()) {
       dayDiv.classList.add('today');
@@ -651,6 +654,216 @@ function renderCalendar() {
   }
 }
 
+// Contador do chip "Neste período": quantas aulas sem registro de
+// habilidades existem no que está sendo exibido (dia, semana ou
+// histórico da turma), já considerando o filtro de turma.
+function atualizarContadorSemRegistro(total) {
+  const badge = document.getElementById('semRegistroCount');
+  if (badge) {
+    badge.textContent = String(total);
+    badge.classList.toggle('hidden', !(total > 0));
+    badge.title = total === 1
+      ? '1 aula sem registro de habilidades no período exibido'
+      : `${total} aulas sem registro de habilidades no período exibido`;
+  }
+  atualizarContadorTodasSemRegistro();
+}
+
+// Contador do chip "Todas" e total em destaque no bloco
+// "Pendências de registro": total global dos dados sincronizados,
+// independente de dia/semana/turma exibidos.
+function atualizarContadorTodasSemRegistro(total) {
+  const quantidade = typeof total === 'number'
+    ? total
+    : RegistroConteudo.listarTodasSemRegistro(state.escolas, state.ignorados).length;
+  const rotulo = quantidade === 1
+    ? '1 aula sem registro de habilidades em todas as turmas'
+    : `${quantidade} aulas sem registro de habilidades em todas as turmas`;
+  ['todasSemRegistroCount', 'pendenciasRegistroTotal'].forEach(id => {
+    const badge = document.getElementById(id);
+    if (!badge) return;
+    badge.textContent = String(quantidade);
+    badge.classList.toggle('hidden', !(quantidade > 0));
+    badge.title = rotulo;
+  });
+}
+
+// --- Lista global: todas as aulas sem registro ---
+// Resumo no topo, busca por turma/disciplina/data e grupos por
+// turma/disciplina (mais pendências primeiro) para atacar uma turma
+// por vez. A busca só re-renderiza os resultados, sem perder o foco.
+function renderTodasSemRegistro() {
+  const container = document.getElementById('classesList');
+  const itens = RegistroConteudo.listarTodasSemRegistro(state.escolas, state.ignorados);
+  atualizarContadorTodasSemRegistro(itens.length);
+  document.getElementById('selectedDayTitle').innerHTML =
+    `Todas as aulas sem registro <span class="text-primary">(${itens.length})</span>`;
+
+  if (itens.length === 0) {
+    state.viewFilters.buscaSemRegistro = '';
+    container.innerHTML = '<p class="empty-state">Nenhuma aula sem registro de habilidades em todas as turmas. 🎉</p>';
+    return;
+  }
+
+  container.innerHTML = `
+    <p class="todas-sem-registro-resumo" id="todasSemRegistroResumo"></p>
+    <input type="search" id="buscaSemRegistro" class="form-control todas-sem-registro-busca"
+      placeholder="Buscar por turma, disciplina ou data (ex.: 101, Física, 02/03)"
+      aria-label="Buscar nas aulas sem registro"
+      value="${escapeHtml(state.viewFilters.buscaSemRegistro)}">
+    <div id="todasSemRegistroResultados"></div>`;
+
+  const busca = document.getElementById('buscaSemRegistro');
+  busca.addEventListener('input', () => {
+    state.viewFilters.buscaSemRegistro = busca.value;
+    renderResultadosTodasSemRegistro(itens);
+  });
+
+  renderResultadosTodasSemRegistro(itens);
+}
+
+function renderResultadosTodasSemRegistro(itens) {
+  const termo = state.viewFilters.buscaSemRegistro || '';
+  const filtrados = RegistroConteudo.filtrarSemRegistro(itens, termo);
+  const resumo = RegistroConteudo.resumirSemRegistro(filtrados);
+  const buscando = termo.trim().length > 0;
+
+  const resumoEl = document.getElementById('todasSemRegistroResumo');
+  if (resumoEl) {
+    const pendencias = resumo.total === 1 ? '1 pendência' : `${resumo.total} pendências`;
+    const turmas = resumo.turmas === 1 ? '1 turma' : `${resumo.turmas} turmas`;
+    resumoEl.innerHTML = buscando
+      ? `<strong>${pendencias}</strong> de ${itens.length} · <strong>${turmas}</strong> para “${escapeHtml(termo.trim())}”. Clique numa aula para corrigir o registro dela, ou em “Abrir turma” para ver as pendências da turma em sequência.`
+      : `<strong>${pendencias}</strong> · <strong>${turmas}</strong>, de todo o período sincronizado, agrupadas por turma (mais pendências primeiro). Clique numa aula para corrigir o registro dela, ou em “Abrir turma” para ver as pendências da turma em sequência.`;
+  }
+
+  const resultados = document.getElementById('todasSemRegistroResultados');
+  if (!resultados) return;
+
+  if (filtrados.length === 0) {
+    resultados.innerHTML = `<p class="empty-state">Nenhuma aula sem registro encontrada para “${escapeHtml(termo.trim())}”. Tente outra turma, disciplina ou data.</p>`;
+    return;
+  }
+
+  const linha = (item) => {
+    const [ano, mes, dia] = item.isoDate.split('-');
+    const data = new Date(Number(ano), Number(mes) - 1, Number(dia), 12);
+    const dataStr = data.toLocaleDateString('pt-BR', {
+      weekday: 'short', day: '2-digit', month: '2-digit', year: 'numeric',
+    });
+    const periodos = AulasPrevistas.formatarPeriodosComTurno(
+      item.periodos,
+      item.periodos.map(periodo => ({ periodo, siglaTurno: item.turno })),
+      item.turno
+    );
+    const meta = [
+      dataStr,
+      `${item.qtPeriodos} Período(s): ${periodos}`,
+    ].filter(Boolean).join(' • ');
+    return `
+      <button type="button" class="todas-sem-registro-item"
+        data-iso-date="${escapeHtml(item.isoDate)}"
+        data-id-turma="${escapeHtml(item.turmaId)}"
+        data-id-disciplina="${escapeHtml(item.disciplinaId)}"
+        title="Abrir o cartão desta aula para corrigir o registro">
+        <span>
+          <span class="todas-sem-registro-titulo">${escapeHtml(item.turmaNome)} - ${escapeHtml(item.disciplinaNome)}<span class="sem-registro-badge">Sem registro</span></span>
+          <span class="todas-sem-registro-meta">${escapeHtml(meta)}</span>
+        </span>
+        <span class="todas-sem-registro-abrir">Abrir aula →</span>
+      </button>`;
+  };
+
+  resultados.innerHTML = RegistroConteudo.agruparSemRegistroPorTurma(filtrados)
+    .map(grupo => `
+      <section class="todas-sem-registro-grupo">
+        <div class="todas-sem-registro-grupo-cabecalho">
+          <span>${escapeHtml(grupo.turmaNome)} - ${escapeHtml(grupo.disciplinaNome)}</span>
+          <span class="todas-sem-registro-grupo-count" title="${grupo.total === 1 ? '1 pendência nesta turma' : `${grupo.total} pendências nesta turma`}">${grupo.total}</span>
+          ${grupo.escolaNome ? `<span class="todas-sem-registro-grupo-escola">${escapeHtml(grupo.escolaNome)}</span>` : ''}
+          <button type="button" class="todas-sem-registro-abrir-turma"
+            data-turma-nome="${escapeHtml(grupo.turmaNome)}"
+            title="Abrir o Histórico Contínuo da turma ${escapeHtml(grupo.turmaNome)} mostrando só as aulas sem registro">
+            Abrir turma →
+          </button>
+        </div>
+        <div class="todas-sem-registro-lista">${grupo.itens.map(linha).join('')}</div>
+      </section>`)
+    .join('');
+
+  resultados.querySelectorAll('.todas-sem-registro-item').forEach(botao => {
+    botao.addEventListener('click', () => abrirAulaSemRegistro(
+      botao.dataset.isoDate,
+      botao.dataset.idTurma,
+      botao.dataset.idDisciplina
+    ));
+  });
+  resultados.querySelectorAll('.todas-sem-registro-abrir-turma').forEach(botao => {
+    botao.addEventListener('click', () => abrirTurmaSemRegistro(botao.dataset.turmaNome));
+  });
+}
+
+// Sai da lista global e abre o Histórico Contínuo da turma com o
+// filtro "Sem registro" ativo. O histórico é por turma (não por
+// disciplina): se a turma tem pendências em mais de uma disciplina,
+// todas aparecem em sequência. A navegação existente identifica a
+// turma pelo nome (filterTurma), como no seletor da sidebar.
+function abrirTurmaSemRegistro(turmaNome) {
+  if (!turmaNome) return;
+
+  state.viewFilters.turma = turmaNome;
+  state.viewFilters.semRegistro = true;
+  state.viewFilters.todasSemRegistro = false;
+
+  const selectTurma = document.getElementById('filterTurma');
+  if (selectTurma) selectTurma.value = turmaNome;
+  const chkSemRegistro = document.getElementById('chkSemRegistro');
+  if (chkSemRegistro) chkSemRegistro.checked = true;
+  const chkTodas = document.getElementById('chkTodasSemRegistro');
+  if (chkTodas) chkTodas.checked = false;
+  document.getElementById('btnClearFilters')?.classList.remove('hidden');
+
+  applyFiltersToViews();
+  document.getElementById('classesList')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+// Sai da lista global e abre o dia da aula com o filtro "Sem registro"
+// ativo, destacando o cartão correspondente para a correção.
+function abrirAulaSemRegistro(isoDate, idTurma, idDisciplina) {
+  const [ano, mes, dia] = String(isoDate || '').split('-').map(Number);
+  if (!ano || !mes || !dia) return;
+
+  state.selectedDate = new Date(ano, mes - 1, dia);
+  state.currentDate = new Date(ano, mes - 1, 1);
+  state.isWeekView = false;
+  state.viewFilters.turma = '';
+  state.viewFilters.semRegistro = true;
+  state.viewFilters.todasSemRegistro = false;
+
+  const selectTurma = document.getElementById('filterTurma');
+  if (selectTurma) selectTurma.value = '';
+  const chkSemRegistro = document.getElementById('chkSemRegistro');
+  if (chkSemRegistro) chkSemRegistro.checked = true;
+  const chkTodas = document.getElementById('chkTodasSemRegistro');
+  if (chkTodas) chkTodas.checked = false;
+  const chkWeek = document.getElementById('chkWeekView');
+  if (chkWeek) chkWeek.checked = false;
+  document.getElementById('btnClearFilters')?.classList.remove('hidden');
+
+  applyFiltersToViews();
+
+  const botao = [...document.querySelectorAll('#classesList .submit-attendance')]
+    .find(btn => String(btn.dataset.idTurma) === String(idTurma) &&
+      String(btn.dataset.idDisciplina) === String(idDisciplina));
+  const cartao = botao?.closest('.class-card');
+  if (cartao) {
+    expandirCardAula(cartao);
+    cartao.classList.add('sem-registro-destaque');
+    cartao.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    cartao.querySelector('textarea')?.focus({ preventScroll: true });
+  }
+}
+
 // --- Renderização das Aulas do Dia Selecionado ---
 function renderClassesForSelectedDay() {
   const container = document.getElementById('classesList');
@@ -688,8 +901,14 @@ function renderClassesForSelectedDay() {
       curr.setDate(curr.getDate() + 1);
     }
 
+    atualizarContadorSemRegistro(state.viewFilters.semRegistro
+      ? todasAulasSemanas.length
+      : RegistroConteudo.contarSemRegistro(todasAulasSemanas));
+
     if (todasAulasSemanas.length === 0) {
-      container.innerHTML = '<p class="empty-state">Nenhuma aula programada ou correspondente ao filtro para esta semana.</p>';
+      container.innerHTML = state.viewFilters.semRegistro
+        ? '<p class="empty-state">Nenhuma aula sem registro de habilidades nesta semana. 🎉</p>'
+        : '<p class="empty-state">Nenhuma aula programada ou correspondente ao filtro para esta semana.</p>';
     } else {
       // Ordenação Alfabética e Numérica pelo Nome da Turma (Ex: Turma 101, Turma 102, Turma A)
       todasAulasSemanas.sort((a, b) => {
@@ -701,7 +920,7 @@ function renderClassesForSelectedDay() {
       });
 
       todasAulasSemanas.forEach((item, index) => {
-        container.appendChild(createClassForm(item.aulaConfig, item.dataStr, index, item.isoDate));
+        container.appendChild(createClassForm(item.aulaConfig, item.dataStr, index, item.isoDate, { visao: 'semana' }));
       });
     }
   } else {
@@ -711,11 +930,18 @@ function renderClassesForSelectedDay() {
     const classesToRender = getClassesObjForDate(state.selectedDate);
     const isoDate = formatDateIso(state.selectedDate);
 
+    atualizarContadorSemRegistro(state.viewFilters.semRegistro
+      ? classesToRender.length
+      : RegistroConteudo.contarSemRegistro(
+        classesToRender.map(disciplina => ({ disciplina: disciplina.disciplina, isoDate }))));
+
     if (classesToRender.length === 0) {
-      container.innerHTML = '<p class="empty-state">Nenhuma aula programada ou correspondente ao filtro para este dia.</p>';
+      container.innerHTML = state.viewFilters.semRegistro
+        ? '<p class="empty-state">Nenhuma aula sem registro de habilidades neste dia. 🎉</p>'
+        : '<p class="empty-state">Nenhuma aula programada ou correspondente ao filtro para este dia.</p>';
     } else {
       classesToRender.forEach((aulaConfig, index) => {
-        container.appendChild(createClassForm(aulaConfig, dataStr, index, isoDate));
+        container.appendChild(createClassForm(aulaConfig, dataStr, index, isoDate, { visao: 'dia' }));
       });
     }
 
@@ -837,6 +1063,9 @@ function getClassesObjForDate(dateObj) {
   if (state.viewFilters.turma) {
     classesToRender = classesToRender.filter(c => c.turma?.nome === state.viewFilters.turma || (c.nomeDisc && c.nomeDisc.includes(state.viewFilters.turma)));
   }
+  if (state.viewFilters.semRegistro) {
+    classesToRender = classesToRender.filter(c => RegistroConteudo.aulaSemRegistroNaData(c.disciplina, isoDate));
+  }
   return classesToRender;
 }
 
@@ -901,9 +1130,73 @@ window.confirmExtraClass = (dataStr, isoDate) => {
   }
 }
 
-function createClassForm(aulaConfig, dataStr, index, isoDate) {
+function formatarDataCard(isoDate) {
+  const data = new Date(`${isoDate}T12:00:00`);
+  if (Number.isNaN(data.getTime())) return isoDate || '';
+  const diaSemana = data.toLocaleDateString('pt-BR', { weekday: 'short' }).replace('.', '');
+  const dataFormatada = data.toLocaleDateString('pt-BR');
+  return `${diaSemana}, ${dataFormatada}`;
+}
+
+// Recolhe/expande só o corpo do cartão; cabeçalho (título, data/meta,
+// status, faltas e opções) continua visível para a varredura.
+function definirCardAulaRecolhido(cartao, recolhido) {
+  if (!cartao) return;
+  cartao.classList.toggle('recolhido', recolhido);
+
+  const corpo = cartao.querySelector('.class-card-body');
+  if (corpo) corpo.hidden = recolhido;
+
+  const botao = cartao.querySelector('.class-card-toggle');
+  if (botao) {
+    const acao = recolhido ? 'Expandir' : 'Recolher';
+    botao.setAttribute('aria-expanded', String(!recolhido));
+    botao.setAttribute('aria-label',
+      `${acao} cartão da aula ${botao.dataset.aula || ''}`.trim());
+    const rotulo = botao.querySelector('.class-card-toggle-label');
+    if (rotulo) rotulo.textContent = acao;
+  }
+}
+
+function expandirCardAula(cartao) {
+  definirCardAulaRecolhido(cartao, false);
+}
+
+// Mantém selo, borda lateral e resumo de faltas coerentes depois de
+// salvar/atualizar sem precisar re-renderizar a lista inteira.
+function atualizarResumoCardAula(cartao, chamada) {
+  if (!cartao) return;
+  const status = RegistroConteudo.statusChamada(chamada);
+
+  cartao.classList.remove('status-pendente', 'status-salva', 'status-sem-registro');
+  cartao.classList.add(`status-${status.codigo}`);
+  cartao.classList.toggle('completed', Boolean(chamada));
+  if (status.codigo !== 'sem-registro') {
+    cartao.classList.remove('sem-registro-destaque');
+  }
+
+  const selo = cartao.querySelector('.class-status-badge');
+  if (selo) {
+    selo.className = `class-status-badge class-status-badge--${status.codigo}`;
+    selo.textContent = status.rotulo;
+    selo.title = status.descricao;
+  }
+
+  const faltas = cartao.querySelector('.class-faltas-resumo');
+  if (faltas) {
+    const totalFaltas = RegistroConteudo.contarFaltas(chamada);
+    faltas.textContent = chamada
+      ? `• ${RegistroConteudo.resumoFaltas(chamada)}`
+      : '';
+    faltas.hidden = !chamada;
+    faltas.classList.toggle('tem-faltas', totalFaltas > 0);
+  }
+}
+
+function createClassForm(aulaConfig, dataStr, index, isoDate, opcoes = {}) {
   const div = document.createElement('div');
   div.className = 'class-card';
+  const visao = opcoes.visao || 'dia';
 
   const { turma, disciplina, escolaNome, periodos, periodosDetalhes, turno } = aulaConfig;
 
@@ -916,14 +1209,19 @@ function createClassForm(aulaConfig, dataStr, index, isoDate) {
     chamadaExistente = disciplina.chamadas.find(c => normalizeDateStr(c.data) === isoDate);
   }
 
+  const statusCard = RegistroConteudo.statusChamada(chamadaExistente);
+  const totalFaltasCard = RegistroConteudo.contarFaltas(chamadaExistente);
+  const recolhidoInicial = RegistroConteudo.deveRecolherCard(chamadaExistente, visao);
+  div.classList.add(`status-${statusCard.codigo}`);
   if (chamadaExistente) {
     div.classList.add('completed');
   }
+  if (recolhidoInicial) {
+    div.classList.add('recolhido');
+  }
 
   const matriculasComFalta = new Set(
-    chamadaExistente && chamadaExistente.alunoFaltas
-      ? chamadaExistente.alunoFaltas.map(af => af.matricula)
-      : []
+    RegistroConteudo.matriculasComFalta(chamadaExistente).map(String)
   );
 
   const registroConteudo = chamadaExistente ? chamadaExistente.registroConteudo : '';
@@ -957,7 +1255,7 @@ function createClassForm(aulaConfig, dataStr, index, isoDate) {
     let isFalta = false;
 
     if (chamadaExistente) {
-      isFalta = matriculasComFalta.has(aluno.matricula);
+      isFalta = matriculasComFalta.has(String(aluno.matricula));
     } else {
       isFalta = isInfrequente;
     }
@@ -1062,12 +1360,28 @@ function createClassForm(aulaConfig, dataStr, index, isoDate) {
   }
   // --- Fim slider ---
 
+  const corpoCardId = `class-card-body-${index}-${isoDate}`;
+  const nomeAulaCard = `${turma.nome} - ${disciplina.nome}`;
+  const acaoToggleCard = recolhidoInicial ? 'Expandir' : 'Recolher';
+  // Na visão de dia o cartão fica expandido como antes, sem controle.
+  // Semana/histórico ganham o controle; pendente começa expandido.
+  const toggleCardHtml = visao === 'dia' ? '' : `
+      <button type="button" class="class-card-toggle"
+        aria-expanded="${String(!recolhidoInicial)}"
+        aria-controls="${escapeHtml(corpoCardId)}"
+        aria-label="${acaoToggleCard} cartão da aula ${escapeHtml(nomeAulaCard)}"
+        data-aula="${escapeHtml(nomeAulaCard)}">
+        <span class="class-card-toggle-label">${acaoToggleCard}</span>
+        <i data-lucide="chevron-down"></i>
+      </button>`;
+
   div.innerHTML = `
     <div class="class-header" style="justify-content: flex-start; align-items: center; gap: 10px;">
-      <div style="flex-grow: 1;">
-        <h3 class="class-title">${escapeHtml(turma.nome)} - ${escapeHtml(disciplina.nome)}</h3>
-        <p class="class-meta">${escapeHtml(escolaNome)} • ${qtPeriodos} Período(s): ${escapeHtml(AulasPrevistas.formatarPeriodosComTurno(periodos, periodosDetalhes, turno))}</p>
+      <div style="flex-grow: 1; min-width: 0;">
+        <h3 class="class-title"><span>${escapeHtml(turma.nome)} - ${escapeHtml(disciplina.nome)}</span><span class="class-status-badge class-status-badge--${statusCard.codigo}" title="${escapeHtml(statusCard.descricao)}">${escapeHtml(statusCard.rotulo)}</span></h3>
+        <p class="class-meta">${escapeHtml(formatarDataCard(isoDate))} • ${escapeHtml(escolaNome)} • ${qtPeriodos} Período(s): ${escapeHtml(AulasPrevistas.formatarPeriodosComTurno(periodos, periodosDetalhes, turno))} <span class="class-faltas-resumo${totalFaltasCard > 0 ? ' tem-faltas' : ''}"${chamadaExistente ? '' : ' hidden'}>${chamadaExistente ? `• ${escapeHtml(RegistroConteudo.resumoFaltas(chamadaExistente))}` : ''}</span></p>
       </div>
+      ${toggleCardHtml}
       <div class="dropdown" style="position: relative;">
         <button type="button" class="btn-icon dropdown-toggle" title="Opções" style="background:transparent; border:none; color:var(--text-muted);">
           <i data-lucide="more-vertical"></i>
@@ -1082,6 +1396,7 @@ function createClassForm(aulaConfig, dataStr, index, isoDate) {
         </div>
       </div>
     </div>
+    <div class="class-card-body" id="${escapeHtml(corpoCardId)}"${recolhidoInicial ? ' hidden' : ''}>
     ${sliderHtml}
     <div class="form-group">
       <label>Conteúdo da Aula</label>
@@ -1109,7 +1424,15 @@ function createClassForm(aulaConfig, dataStr, index, isoDate) {
         ${textBtnEnvio}
       </button>
     </div>
+    </div>
   `;
+
+  const toggleCard = div.querySelector('.class-card-toggle');
+  if (toggleCard) {
+    toggleCard.addEventListener('click', () => {
+      definirCardAulaRecolhido(div, !div.classList.contains('recolhido'));
+    });
+  }
 
   // Event Listener do slider (auto-fill)
   div.querySelectorAll('.plano-chip').forEach(chip => {
@@ -1202,8 +1525,10 @@ function createClassForm(aulaConfig, dataStr, index, isoDate) {
       wrapper.scrollLeft = startScrollLeft - walk;
     });
 
-    // Auto-scroll para a primeira aula não utilizada
+    // Auto-scroll para a primeira aula não utilizada. Cartão recolhido
+    // não tem geometria útil; o slider volta ao início ao expandir.
     setTimeout(() => {
+      if (div.classList.contains('recolhido')) return;
       const firstUnused = wrapper.querySelector('.plano-chip:not(.used-chip)');
       if (firstUnused) {
         const wrapperRect = wrapper.getBoundingClientRect();
@@ -1333,10 +1658,14 @@ window.submitAttendance = async (formIndex, idTurma, idDisciplina, qtPeriodos, d
 
     showToast('Chamada registrada com sucesso!', 'success');
 
-    // Atualiza imediatamente a visualização do Card para estado completo
+    // Atualiza imediatamente status/faltas do cartão, sem recolhê-lo:
+    // quem acabou de salvar continua vendo o formulário para conferir.
     const card = btn.closest('.class-card');
     if (card) {
-      card.classList.add('completed');
+      atualizarResumoCardAula(card, {
+        registroConteudo: conteudo,
+        alunoFaltas: alunoFaltas
+      });
       card.classList.remove('has-changes');
     }
 
@@ -2510,20 +2839,58 @@ window.initViewFilters = () => {
     trmSelect.innerHTML += `<option value="${escapeHtml(t)}">${escapeHtml(t)}</option>`;
   });
 
-  // Listeners
+  const chkSemRegistro = document.getElementById('chkSemRegistro');
+  const chkTodasSemRegistro = document.getElementById('chkTodasSemRegistro');
+  const atualizarBotaoLimpar = () => {
+    btnClear.classList.toggle('hidden',
+      !state.viewFilters.turma && !state.viewFilters.semRegistro &&
+      !state.viewFilters.todasSemRegistro);
+  };
+  atualizarContadorTodasSemRegistro();
+
+  // Listeners. "Todas" é uma visão global própria: ao
+  // ativá-la, turma/semana deixam de limitar a lista; escolher turma,
+  // semana ou o filtro do período sai da visão global.
   trmSelect.addEventListener('change', (e) => {
     state.viewFilters.turma = e.target.value;
-    if (state.viewFilters.turma) {
-      btnClear.classList.remove('hidden');
-    } else {
-      btnClear.classList.add('hidden');
-    }
+    state.viewFilters.todasSemRegistro = false;
+    if (chkTodasSemRegistro) chkTodasSemRegistro.checked = false;
+    atualizarBotaoLimpar();
     applyFiltersToViews();
   });
+
+  if (chkSemRegistro) {
+    chkSemRegistro.addEventListener('change', (e) => {
+      state.viewFilters.semRegistro = e.target.checked;
+      state.viewFilters.todasSemRegistro = false;
+      if (chkTodasSemRegistro) chkTodasSemRegistro.checked = false;
+      atualizarBotaoLimpar();
+      applyFiltersToViews();
+    });
+  }
+
+  if (chkTodasSemRegistro) {
+    chkTodasSemRegistro.addEventListener('change', (e) => {
+      state.viewFilters.todasSemRegistro = e.target.checked;
+      if (e.target.checked) {
+        state.viewFilters.turma = '';
+        state.viewFilters.semRegistro = false;
+        trmSelect.value = '';
+        if (chkSemRegistro) chkSemRegistro.checked = false;
+      }
+      atualizarBotaoLimpar();
+      applyFiltersToViews();
+    });
+  }
 
   btnClear.addEventListener('click', () => {
     trmSelect.value = '';
     state.viewFilters.turma = '';
+    state.viewFilters.semRegistro = false;
+    state.viewFilters.todasSemRegistro = false;
+    state.viewFilters.buscaSemRegistro = '';
+    if (chkSemRegistro) chkSemRegistro.checked = false;
+    if (chkTodasSemRegistro) chkTodasSemRegistro.checked = false;
     btnClear.classList.add('hidden');
     applyFiltersToViews();
   });
@@ -2532,13 +2899,20 @@ window.initViewFilters = () => {
   if (chkWeek) {
     chkWeek.addEventListener('change', (e) => {
       state.isWeekView = e.target.checked;
+      state.viewFilters.todasSemRegistro = false;
+      if (chkTodasSemRegistro) chkTodasSemRegistro.checked = false;
+      atualizarBotaoLimpar();
       applyFiltersToViews();
     });
   }
 };
 
 function applyFiltersToViews() {
-  if (state.viewFilters.turma) {
+  if (state.viewFilters.todasSemRegistro) {
+    document.getElementById('calendarDays').style.opacity = '0.3';
+    document.getElementById('calendarDays').style.pointerEvents = 'none';
+    renderTodasSemRegistro();
+  } else if (state.viewFilters.turma) {
     document.getElementById('calendarDays').style.opacity = '0.3';
     document.getElementById('calendarDays').style.pointerEvents = 'none';
     renderHistoricalClassesForTurma();
@@ -2624,15 +2998,24 @@ function renderHistoricalClassesForTurma() {
     currDateIter.setDate(currDateIter.getDate() + 1);
   }
 
+  atualizarContadorSemRegistro(RegistroConteudo.contarSemRegistro(todasAulasHistoricas));
+
+  if (state.viewFilters.semRegistro) {
+    todasAulasHistoricas = todasAulasHistoricas.filter(item =>
+      RegistroConteudo.aulaSemRegistroNaData(item.disciplina, item.isoDate));
+  }
+
   if (todasAulasHistoricas.length === 0) {
-    container.innerHTML = '<p class="empty-state">Nenhuma aula encontrada para esta turma no intervalo até hoje.</p>';
+    container.innerHTML = state.viewFilters.semRegistro
+      ? '<p class="empty-state">Nenhuma aula sem registro de habilidades para esta turma até hoje. 🎉</p>'
+      : '<p class="empty-state">Nenhuma aula encontrada para esta turma no intervalo até hoje.</p>';
     return;
   }
 
   todasAulasHistoricas.sort((a, b) => new Date(b.isoDate) - new Date(a.isoDate));
 
   todasAulasHistoricas.forEach((item, idx) => {
-    container.appendChild(createClassForm(item, item.dataStr, idx, item.isoDate));
+    container.appendChild(createClassForm(item, item.dataStr, idx, item.isoDate, { visao: 'historico' }));
   });
 }
 

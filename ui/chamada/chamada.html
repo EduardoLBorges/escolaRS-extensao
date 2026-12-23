@@ -113,6 +113,29 @@
               <select id="filterTurma" class="form-control" style="padding: 6px;">
                 <option value="">Nenhuma turma selecionada...</option>
               </select>
+              <div class="pendencias-registro">
+                <div class="pendencias-registro-cabecalho">
+                  <span class="pendencias-registro-titulo">
+                    <i data-lucide="clipboard-list"></i> Pendências de registro
+                  </span>
+                  <span id="pendenciasRegistroTotal" class="pendencias-registro-total hidden"></span>
+                </div>
+                <p class="pendencias-registro-ajuda">Aulas salvas sem registro de habilidades.</p>
+                <div class="pendencias-registro-acoes">
+                  <label class="filtro-sem-registro-chip"
+                    title="Mostrar só as aulas sem registro do período exibido (dia, semana ou histórico da turma)">
+                    <input type="checkbox" id="chkSemRegistro">
+                    Neste período
+                    <span id="semRegistroCount" class="filtro-sem-registro-count hidden"></span>
+                  </label>
+                  <label class="filtro-sem-registro-chip"
+                    title="Listar todas as aulas sem registro de habilidades, de todas as turmas e de todo o período sincronizado">
+                    <input type="checkbox" id="chkTodasSemRegistro">
+                    Todas
+                    <span id="todasSemRegistroCount" class="filtro-sem-registro-count hidden"></span>
+                  </label>
+                </div>
+              </div>
               <button id="btnClearFilters" class="btn btn-sm hidden" style="background:#e2e8f0; color:#555;">Limpar
                 Visão</button>
             </div>
@@ -381,6 +404,7 @@
   <script src="../../utils/dom.js"></script>
   <script src="../../utils/aulasPrevistas.js"></script>
   <script src="../../utils/diarioClasse.js"></script>
+  <script src="../../utils/registroConteudo.js"></script>
   <script src="../../auth/authStorage.js"></script>
   <script src="../../auth/authManager.js"></script>
   <script src="../../api/escolaRS.js"></script>
