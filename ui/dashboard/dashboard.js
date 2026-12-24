@@ -2260,39 +2260,11 @@ function renderChart(chartId, container, alunos, periodos) {
   renderCurrentChart();
 }
 
-/**
- * Extrai a nota numérica de um aluno para o período selecionado, ou a média final se null.
- * @returns {number|null}
- */
-function getNotaParaGrafico(aluno, selectedPeriod) {
-  if (!selectedPeriod) {
-    return aluno.mediaFinal != null && Number.isFinite(Number(aluno.mediaFinal))
-      ? Number(aluno.mediaFinal)
-      : null;
-  }
-  const notaTxt = getNotaTexto(aluno.notas, selectedPeriod);
-  if (notaTxt === '--') return null;
-  const val = parseFloat(String(notaTxt).replace('*', '').replace(',', '.'));
-  return isNaN(val) ? null : val;
-}
-
 // --- CHART 1: Distribuição (Donut) ---
 
 function renderDistribuicaoChart(ctx, alunos, selectedPeriod) {
-  let aprovados = 0, recuperacao = 0, reprovados = 0, semNota = 0;
-
-  for (const aluno of alunos) {
-    const nota = getNotaParaGrafico(aluno, selectedPeriod);
-    if (nota !== null) {
-      if (nota >= 6) aprovados++;
-      else if (nota >= 5) recuperacao++;
-      else reprovados++;
-    } else {
-      semNota++;
-    }
-  }
-
-  const total = alunos.length;
+  const { aprovados, recuperacao, reprovados, semNota, total } =
+    GraficosDashboard.distribuicao(alunos, selectedPeriod);
   const titulo = selectedPeriod
     ? `Distribuição (${selectedPeriod}) — ${total} alunos`
     : `Distribuição de Desempenho — ${total} alunos`;
@@ -2354,30 +2326,8 @@ function renderDistribuicaoChart(ctx, alunos, selectedPeriod) {
 // --- CHART 2: Histograma por Faixa ---
 
 function renderHistogramaChart(ctx, alunos, selectedPeriod) {
-  const faixas = [
-    { label: '0 – 2', min: 0, max: 2 },
-    { label: '2 – 4', min: 2, max: 4 },
-    { label: '4 – 5', min: 4, max: 5 },
-    { label: '5 – 6', min: 5, max: 6 },
-    { label: '6 – 8', min: 6, max: 8 },
-    { label: '8 – 10', min: 8, max: 10.1 },
-  ];
-
-  const contagens = faixas.map(() => 0);
-  let comNota = 0;
-
-  for (const aluno of alunos) {
-    const nota = getNotaParaGrafico(aluno, selectedPeriod);
-    if (nota !== null) {
-      comNota++;
-      for (let i = 0; i < faixas.length; i++) {
-        if (nota >= faixas[i].min && nota < faixas[i].max) {
-          contagens[i]++;
-          break;
-        }
-      }
-    }
-  }
+  const { faixas, contagens, comNota } =
+    GraficosDashboard.histograma(alunos, selectedPeriod);
 
   const cores = ['#dc2626', '#ef4444', '#d97706', '#eab308', '#22c55e', '#16a34a'];
   const titulo = selectedPeriod
@@ -2460,15 +2410,7 @@ function renderHistogramaChart(ctx, alunos, selectedPeriod) {
 // --- CHART 3: Evolução por Período (Line) ---
 
 function renderEvolucaoChart(ctx, alunos, periodos) {
-  const mediaPorPeriodo = periodos.map(p => {
-    const notas = [];
-    for (const aluno of alunos) {
-      const notaTxt = getNotaTexto(aluno.notas, p);
-      const nota = parseFloat(String(notaTxt).replace('*', '').replace(',', '.'));
-      if (!isNaN(nota)) notas.push(nota);
-    }
-    return notas.length > 0 ? (notas.reduce((a, b) => a + b, 0) / notas.length) : null;
-  });
+  const mediaPorPeriodo = GraficosDashboard.mediasPorPeriodo(alunos, periodos);
 
   const chart = new Chart(ctx, {
     type: 'line',
@@ -2569,45 +2511,7 @@ function renderEvolucaoChart(ctx, alunos, periodos) {
 // --- CHART 4: Recuperação ER (Stacked Bar) ---
 
 function renderRecuperacaoChart(ctx, alunos, periodos, container) {
-  // Build ER data per period
-  const erData = periodos.map(periodo => {
-    const numMatch = periodo.match(/\d+/);
-    if (!numMatch) return { label: periodo, comER: 0, recuperou: 0, naoRecuperou: 0 };
-    const numPeriodo = numMatch[0];
-    const isSemestre = periodo.toLowerCase().includes('sem');
-
-    let comER = 0, recuperou = 0, naoRecuperou = 0;
-
-    for (const aluno of alunos) {
-      if (!aluno.notas) continue;
-
-      // Find original trim/sem note for this period
-      let trimNota = null;
-      let erNota = null;
-
-      for (const item of aluno.notas) {
-        const nome = (item.trimestre || item.nomePeriodo || '').toLowerCase();
-        if (!nome || !nome.includes(numPeriodo)) continue;
-
-        if (ehResultadoER(nome)) {
-          const val = parseFloat(String(item.nota || '').replace(',', '.'));
-          if (!isNaN(val)) erNota = val;
-        } else if ((isSemestre && nome.includes('sem')) || (!isSemestre && nome.includes('trim'))) {
-          const val = parseFloat(String(item.nota || '').replace(',', '.'));
-          if (!isNaN(val)) trimNota = val;
-        }
-      }
-
-      // Only count if student had trim < 6 (needed recovery) and has an ER note
-      if (erNota !== null && trimNota !== null && trimNota < 6) {
-        comER++;
-        if (erNota >= 6) recuperou++;
-        else naoRecuperou++;
-      }
-    }
-
-    return { label: periodo, comER, recuperou, naoRecuperou };
-  });
+  const erData = GraficosDashboard.recuperacaoPorPeriodo(alunos, periodos);
 
   const temER = erData.some(d => d.comER > 0);
 
