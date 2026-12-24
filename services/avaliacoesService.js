@@ -147,16 +147,6 @@ class AvaliacoesService {
                         alunosInfo = dataAlunos.alunos || [];
                     }
 
-                    const alunosMap = new Map();
-                    if (alunosInfo) {
-                        alunosInfo.forEach(a => {
-                            // chave simplificada
-                            const nomeNormalize = (a.nome || '').replace(/\s+/g, '').toLowerCase();
-                            // No cache o número de matrícula é retornado em 'matricula', igual à chamada.
-                            alunosMap.set(nomeNormalize, a);
-                        });
-                    }
-
                     // 3. Pegar o XLS original gerado para ter a base e layout correto
                     const jsonCsv = await fetchEscolaRS(`gerarXls/${task.turmaId}/${task.discId}/${idRecHumano}/${periodoId}`);
 
@@ -169,90 +159,12 @@ class AvaliacoesService {
                     // Converte pra JSON para facilitar manipulação
                     const jsonData = XLSX.utils.sheet_to_json(sheetOrig, { header: 1 });
 
-                    // -- Modifica e injeta o ID no JSON -- //
-
-                    // Procurar linha de CABEÇALHO (onde tem a string dos instrumentos)
-                    let headerRowIndex = -1;
-                    for (let rowIdx = 0; rowIdx < Math.min(5, jsonData.length); rowIdx++) {
-                        const row = jsonData[rowIdx];
-                        if (!row) continue;
-                        if (row.some(c => typeof c === 'string' && (c === 'Aluno' || c.includes('Aluno')))) {
-                            headerRowIndex = rowIdx;
-                            break;
-                        }
-                    }
-
-                    let newJsonData = jsonData;
-
-                    if (headerRowIndex !== -1) {
-                        const headerRow = jsonData[headerRowIndex];
-                        const oldAlunoColIdx = headerRow.findIndex(c => typeof c === 'string' && c.includes('Aluno'));
-
-                        // Mapeia IDs para colunas
-                        for (let colIdx = 0; colIdx < headerRow.length; colIdx++) {
-                            const colName = headerRow[colIdx];
-                            if (!colName || typeof colName !== 'string') continue;
-
-                            const instrMatch = instrumentos.find(ins => colName.toLowerCase().includes(ins.nome.toLowerCase()));
-                            if (instrMatch) {
-                                headerRow[colIdx] = `${colName} [INST:${instrMatch.id}]`;
-                            }
-                        }
-
-                        // Insere "Matrícula" como primeira coluna do cabeçalho
-                        headerRow.unshift('Matrícula');
-                        const shiftedAlunoColIdx = oldAlunoColIdx !== -1 ? oldAlunoColIdx + 1 : -1;
-
-                        // Adiciona tag de referência oculta no título ou primeira célula para permitir o "diff" depois
-                        if (headerRowIndex > 0 && jsonData[0] && jsonData[0][0]) {
-                            jsonData[0][0] = `${jsonData[0][0]} [REF:${task.turmaId}-${task.discId}]`;
-                        }
-
-                        newJsonData = [];
-
-                        for (let r = 0; r < jsonData.length; r++) {
-                            const row = jsonData[r] || [];
-
-                            if (r < headerRowIndex) {
-                                if (row.length > 0) row.unshift(''); // Mantém formatação anterior
-                                newJsonData.push(row);
-                            } else if (r === headerRowIndex) {
-                                // O cabeçalho já sofreu unshift
-                                newJsonData.push(row);
-                            } else {
-                                if (row.length > 0) row.unshift(''); // Adiciona espaço vazio para a matrícula inicialmente
-
-                                if (shiftedAlunoColIdx === -1) {
-                                    newJsonData.push(row);
-                                    continue;
-                                }
-
-                                const nomeBruto = row[shiftedAlunoColIdx] || '';
-                                if (!nomeBruto) {
-                                    newJsonData.push(row);
-                                    continue; // Linhas em branco estilísticas da Procergs
-                                }
-
-                                const nomeLimpo = nomeBruto.replace(/^\d+\.\s*/, '').trim();
-                                const nomeNorm = nomeLimpo.replace(/\s+/g, '').toLowerCase();
-
-                                const alunoObj = alunosMap.get(nomeNorm);
-                                if (alunoObj) {
-                                    // Apenas considera quem está ativo
-                                    const isAtivo = alunoObj.situacao ? alunoObj.situacao.ativo : true;
-
-                                    if (isAtivo) {
-                                        row[shiftedAlunoColIdx] = nomeBruto; // Nome limpo, sem o [ID:...]
-                                        row[0] = alunoObj.matricula; // Matrícula na primeira coluna
-                                        newJsonData.push(row);
-                                    }
-                                    // se não estiver ativo, a row não sofre o push => removida da tabela!
-                                } else {
-                                    newJsonData.push(row);
-                                }
-                            }
-                        }
-                    }
+                    // Injeta matrícula/marcadores e filtra inativos
+                    // (formato da planilha em utils/planilhaAvaliacoes.js)
+                    const newJsonData = PlanilhaAvaliacoes.prepararExportacao(
+                        jsonData, instrumentos, alunosInfo,
+                        { turmaId: task.turmaId, discId: task.discId }
+                    );
 
                     // Gera nova sheet a partir do newJsonData filtrado e encabeçado
                     const newWs = XLSX.utils.aoa_to_sheet(newJsonData);
@@ -263,12 +175,9 @@ class AvaliacoesService {
                     }
 
                     // Tratar nome da aba: Deve ser único (Turma + Disciplina truncada)
-                    let sheetName = `${task.turmaNome}_${task.discNome}`.replace(/[\\/?*\[\]]/g, '').substring(0, 31);
-                    let idxS = 1;
-                    while (wbPorEscola[task.escolaNome].SheetNames.includes(sheetName)) {
-                        sheetName = `${task.turmaNome}_${idxS}`.substring(0, 31);
-                        idxS++;
-                    }
+                    const sheetName = PlanilhaAvaliacoes.nomeAbaUnico(
+                        task.turmaNome, task.discNome, wbPorEscola[task.escolaNome].SheetNames
+                    );
 
                     XLSX.utils.book_append_sheet(wbPorEscola[task.escolaNome], newWs, sheetName);
 
@@ -325,81 +234,14 @@ class AvaliacoesService {
 
                         if (jsonData.length === 0) continue;
 
-                        let headerRowIndex = -1;
-                        for (let rowIdx = 0; rowIdx < Math.min(5, jsonData.length); rowIdx++) {
-                            const row = jsonData[rowIdx];
-                            if (row && row.some(c => typeof c === 'string' && c.includes('[INST:'))) {
-                                headerRowIndex = rowIdx;
-                                break;
-                            }
-                        }
-
-                        if (headerRowIndex === -1) {
+                        const extracao = PlanilhaAvaliacoes.extrairNotasImportacao(
+                            jsonData, sheetName, todayStr
+                        );
+                        if (!extracao.encontrouCabecalho) {
                             console.warn(`Aba "${sheetName}" ignorada por não possuir marcadores de [INST:...] no cabeçalho.`);
                             continue;
                         }
-
-                        const headerRow = jsonData[headerRowIndex];
-                        const instrCols = []; // array of { index, idInstrumento }
-
-                        // 1. Mapeia Colunas Validando INST
-                        for (let colIdx = 0; colIdx < headerRow.length; colIdx++) {
-                            const colName = headerRow[colIdx];
-                            if (!colName || typeof colName !== 'string') continue;
-                            const matchIns = colName.match(/\[INST:(\d+)\]/);
-                            if (matchIns) {
-                                instrCols.push({
-                                    idx: colIdx,
-                                    idInstrumento: parseInt(matchIns[1], 10),
-                                    nome: colName
-                                });
-                            }
-                        }
-
-                        // 2. Extrai Notas dos Alunos
-                        for (let r = headerRowIndex + 1; r < jsonData.length; r++) {
-                            const row = jsonData[r];
-                            if (!row || row.length === 0) continue;
-
-                            // Tenta obter o ID da primeira coluna (Matrícula) ou procura pelo marcador [ID:] em qualquer coluna
-                            let idAluno = null;
-
-                            // 1. Checa primeira coluna (Matrícula) - prioridade
-                            const firstColVal = String(row[0] || '').trim();
-                            if (/^\d+$/.test(firstColVal)) {
-                                idAluno = parseInt(firstColVal, 10);
-                            } else {
-                                // 2. Fallback: procura [ID:xxx] em qualquer lugar da linha
-                                const matchAlunoStr = row.find(c => typeof c === 'string' && c.includes('[ID:'));
-                                if (matchAlunoStr) {
-                                    const mId = matchAlunoStr.match(/\[ID:(\d+)\]/);
-                                    if (mId) idAluno = parseInt(mId[1], 10);
-                                }
-                            }
-
-                            if (!idAluno) continue;
-
-                            // Itera sobre colunas com instrumentos identificados
-                            for (const insMap of instrCols) {
-                                const rawValue = row[insMap.idx];
-                                if (rawValue !== undefined && rawValue !== null && rawValue !== '') {
-                                    const cleanedValue = String(rawValue).replace(',', '.');
-                                    const notaFinal = parseFloat(cleanedValue);
-
-                                    if (!isNaN(notaFinal)) {
-                                        listForPost.push({
-                                            sheet: sheetName,
-                                            payload: {
-                                                idInstrumento: insMap.idInstrumento,
-                                                idAluno: idAluno,
-                                                dsAproveitamento: notaFinal,
-                                                dataRealizacao: todayStr
-                                            }
-                                        });
-                                    }
-                                }
-                            }
-                        }
+                        listForPost.push(...extracao.itens);
                     }
                     resolve(listForPost);
                 } catch (err) {
