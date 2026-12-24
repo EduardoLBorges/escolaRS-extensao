@@ -329,7 +329,7 @@ async function loadData() {
     state.idRecHumano = dados.idRecHumano;
     state.escolas = dados.escolas || [];
 
-    mapearAulasDaSemana();
+    atualizarMapasAulas();
     initViewFilters();
 
     setLoading(false);
@@ -343,139 +343,31 @@ async function loadData() {
 
 // --- Fim: Inicialização ---
 
-function normalizeDateStr(dateStr) {
-  if (!dateStr) return '';
-  if (typeof dateStr !== 'string') dateStr = String(dateStr);
-  dateStr = dateStr.trim();
-  if (dateStr.includes('T')) dateStr = dateStr.split('T')[0];
-  if (dateStr.includes(' ')) dateStr = dateStr.split(' ')[0];
-  if (dateStr.includes('/')) {
-    const parts = dateStr.split('/');
-    if (parts.length === 3) {
-      return `${parts[2]}-${parts[1].padStart(2, '0')}-${parts[0].padStart(2, '0')}`;
-    }
-  }
-  return dateStr;
+// Reconstrói os mapas da agenda a partir das escolas sincronizadas.
+function atualizarMapasAulas() {
+  const mapas = AgendaChamada.mapearAulas(state.escolas);
+  state.mapaAulasPorDiaDaSemana = mapas.porDiaDaSemana;
+  state.mapaAulasPorDataEspecifica = mapas.porDataEspecifica;
 }
 
-// --- Processamento de Dados ---
-function mapearAulasDaSemana() {
-  // Limpa mapas
-  for (let i = 0; i <= 6; i++) {
-    state.mapaAulasPorDiaDaSemana.set(i, []);
-  }
-  state.mapaAulasPorDataEspecifica.clear();
-
-  state.escolas.forEach(escola => {
-    escola.turmas.forEach(turma => {
-      turma.disciplinas.forEach(disciplina => {
-
-        // As aulas programadas para a semana (cenário normal)
-        const listaAulas = disciplina.listaAulasNaTurmaDisciplina || [];
-        listaAulas.forEach(aulaConfig => {
-          const jsDay = aulaConfig.diaSemana - 1;
-
-          if (jsDay >= 0 && jsDay <= 6) {
-            const arr = state.mapaAulasPorDiaDaSemana.get(jsDay);
-
-            const existe = arr.find(a => String(a.disciplina.id) === String(disciplina.id) && String(a.turma.id) === String(turma.id));
-            const detalhePeriodo = {
-              periodo: aulaConfig.periodoAula,
-              siglaTurno: AulasPrevistas.normalizarSiglaTurno(aulaConfig.siglaTurno)
-            };
-            if (existe) {
-              existe.periodos.push(aulaConfig.periodoAula);
-              existe.periodosDetalhes.push(detalhePeriodo);
-              existe.turno = AulasPrevistas.siglaTurnoUnica(existe.periodosDetalhes.map(detalhe => ({
-                siglaTurno: detalhe.siglaTurno
-              })));
-            } else {
-              arr.push({
-                escolaNome: escola.nome,
-                idCalenEstab: aulaConfig.idCalenEstab || disciplina.chamadas?.[0]?.idCalenEstab || null,
-                turma: turma,
-                disciplina: disciplina,
-                periodos: [aulaConfig.periodoAula],
-                periodosDetalhes: [detalhePeriodo],
-                turno: detalhePeriodo.siglaTurno
-              });
-            }
-          }
-        });
-
-        // Aulas do Histórico (Chamadas reais)
-        const chamadas = disciplina.chamadas || [];
-        chamadas.forEach(chamada => {
-          const dataIso = normalizeDateStr(chamada.data);
-          if (!dataIso) return;
-
-          if (!state.mapaAulasPorDataEspecifica.has(dataIso)) {
-            state.mapaAulasPorDataEspecifica.set(dataIso, []);
-          }
-
-          const arr = state.mapaAulasPorDataEspecifica.get(dataIso);
-          if (!arr.find(a => String(a.disciplina.id) === String(disciplina.id) && String(a.turma.id) === String(turma.id))) {
-            const periodos = chamada.qtPeriodos ? Array.from({ length: chamada.qtPeriodos }, (_, i) => i + 1) : [1];
-            const turno = AulasPrevistas.siglaTurnoUnica(disciplina.listaAulasNaTurmaDisciplina);
-            arr.push({
-              escolaNome: escola.nome,
-              idCalenEstab: chamada.idCalenEstab || null,
-              turma: turma,
-              disciplina: disciplina,
-              periodos,
-              periodosDetalhes: periodos.map(periodo => ({ periodo, siglaTurno: turno })),
-              turno,
-              ehHistorico: true
-            });
-          }
-        });
-
-      });
-    });
-  });
+// Contexto e filtros que a agenda (utils/agendaChamada.js) recebe da tela.
+function contextoAgenda() {
+  return {
+    escolas: state.escolas,
+    mapaPorDiaDaSemana: state.mapaAulasPorDiaDaSemana,
+    mapaPorDataEspecifica: state.mapaAulasPorDataEspecifica,
+    diasLetivos: state.diasLetivos,
+    horariosCustomizados: state.horariosCustomizados,
+    ignorados: state.ignorados
+  };
 }
 
-// --- Regras de Validação de Datas de Aula ---
-function isClassActiveOnDate(aulaConfig, dayDate) {
-  const { turma } = aulaConfig;
-  const today = new Date();
-  today.setHours(23, 59, 59, 999);
-
-  if (dayDate > today) return false;
-
-  if (turma.dtInicioAtividade) {
-    const [y, m, d] = turma.dtInicioAtividade.split('-');
-    const dtInicio = new Date(y, m - 1, d);
-    dtInicio.setHours(0, 0, 0, 0);
-    if (dayDate < dtInicio) return false;
-  }
-
-  if (turma.periodos && turma.periodos.length > 0) {
-    let minDate = new Date(8640000000000000);
-    let maxDate = new Date(-8640000000000000);
-
-    turma.periodos.forEach(p => {
-      if (p.dataInicioPeriodo) {
-        const [dd, mm, yyyy] = p.dataInicioPeriodo.split('/');
-        const d = new Date(yyyy, mm - 1, dd);
-        if (d < minDate) minDate = d;
-      }
-      if (p.dataFimPeriodo) {
-        const [dd, mm, yyyy] = p.dataFimPeriodo.split('/');
-        const d = new Date(yyyy, mm - 1, dd);
-        d.setHours(23, 59, 59, 999);
-        if (d > maxDate) maxDate = d;
-      }
-    });
-
-    const SENTINEL_MIN = 8640000000000000;
-    const SENTINEL_MAX = -8640000000000000;
-
-    if (minDate.getTime() !== SENTINEL_MIN && dayDate < minDate) return false;
-    if (maxDate.getTime() !== SENTINEL_MAX && dayDate > maxDate) return false;
-  }
-
-  return true;
+function opcoesAgenda() {
+  return {
+    filtroTurmaNome: state.viewFilters.turma,
+    somenteSemRegistro: state.viewFilters.semRegistro,
+    aulaSemRegistroNaData: RegistroConteudo.aulaSemRegistroNaData
+  };
 }
 
 // --- Renderização do Calendário ---
@@ -528,67 +420,22 @@ function renderCalendar() {
 
     const isoDate = `${year}-${String(month + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
 
-    // Tem aula neste dia? 
-    // Verifica Dias Letivos Configurados
-    const dlItem = state.diasLetivos.find(dl => dl.data === isoDate);
-    let jsDay = dayOfWeek;
-    if (dlItem && dlItem.tipo === 'adicionar') {
-      jsDay = dlItem.diaSemanaRef;
-    }
-
-    const customSchedule = getCustomScheduleForDate(isoDate);
-    let aulasRegulares = [];
+    // Tem aula neste dia? A resolução (grade/customizado/histórico,
+    // dias letivos, ignorados e filtros) mora em AgendaChamada.
+    const { diaLetivo: dlItem, aulas: aulasFiltradas } =
+      AgendaChamada.aulasDoDia(contextoAgenda(), currentIterDate, opcoesAgenda());
 
     if (dlItem && dlItem.tipo === 'remover') {
-      aulasRegulares = [];
       dayDiv.classList.add('disabled'); // Marca visualmente como feriado/removido
       dayDiv.title = dlItem.observacao || 'Feriado / Dia não letivo';
     } else if (!dlItem && (dayOfWeek === 0 || dayOfWeek === 6)) {
-      aulasRegulares = [];
       dayDiv.classList.add('disabled'); // Bloqueado por padrão no final de semana
       dayDiv.title = 'Final de Semana';
-    } else if (customSchedule) {
-      const customClasses = customSchedule.aulas.filter(a => a.diaSemana == jsDay);
-      customClasses.forEach(c => {
-        const foundAulaConfig = buildAulaConfigFromIds(c.idTurma, c.idDisciplina);
-        if (foundAulaConfig) {
-          aplicarPeriodosComTurno(foundAulaConfig, c.periodos, c.turno);
-          aulasRegulares.push(foundAulaConfig);
-        }
-      });
-    } else {
-      const aulasDesteDiaSemana = state.mapaAulasPorDiaDaSemana.get(jsDay) || [];
-      aulasRegulares = aulasDesteDiaSemana.filter(aula => (dlItem && dlItem.tipo === 'adicionar') || isClassActiveOnDate(aula, currentIterDate));
     }
 
     if (dlItem && dlItem.tipo === 'adicionar') {
       dayDiv.style.borderBottom = '3px solid var(--primary)';
       dayDiv.title = dlItem.observacao || 'Dia letivo adicionado';
-    }
-
-    // Histórico de aulas específicas para esta data
-    const aulasHistorico = state.mapaAulasPorDataEspecifica.get(isoDate) || [];
-
-    // Mesclar sem duplicatas
-    const aulasDoDiaMap = new Map();
-    [...aulasRegulares, ...aulasHistorico].forEach(aula => {
-      const ch = `${aula.turma.id}-${aula.disciplina.id}`;
-      if (!aulasDoDiaMap.has(ch)) {
-        aulasDoDiaMap.set(ch, aula);
-      }
-    });
-    const aulasTotais = Array.from(aulasDoDiaMap.values());
-
-    // Filtrar aulas ignoradas pelo usuário
-    const ignoradosNoDia = state.ignorados[isoDate] || [];
-    let aulasFiltradas = aulasTotais.filter(aula => !ignoradosNoDia.includes(`${aula.turma.id}-${aula.disciplina.id}`));
-
-    // Filtros de View
-    if (state.viewFilters.turma) {
-      aulasFiltradas = aulasFiltradas.filter(a => a.turma?.nome === state.viewFilters.turma || (a.nomeDisc && a.nomeDisc.includes(state.viewFilters.turma)));
-    }
-    if (state.viewFilters.semRegistro) {
-      aulasFiltradas = aulasFiltradas.filter(a => RegistroConteudo.aulaSemRegistroNaData(a.disciplina, isoDate));
     }
     // Hoje?
     if (d === today.getDate() && month === today.getMonth() && year === today.getFullYear()) {
@@ -617,7 +464,7 @@ function renderCalendar() {
         let registeredCount = 0;
         aulasFiltradas.forEach(aula => {
           const chamadas = aula.disciplina.chamadas || [];
-          if (chamadas.find(c => normalizeDateStr(c.data) === isoDate)) {
+          if (chamadas.find(c => AgendaChamada.normalizarData(c.data) === isoDate)) {
             registeredCount++;
           }
         });
@@ -877,8 +724,8 @@ function renderClassesForSelectedDay() {
     selectedEnd.setDate(selectedStart.getDate() + 6);
     selectedEnd.setHours(23, 59, 59, 999);
 
-    const titleStart = formatDate(selectedStart).slice(0, 5);
-    const titleEnd = formatDate(selectedEnd);
+    const titleStart = AgendaChamada.formatarDataBr(selectedStart).slice(0, 5);
+    const titleEnd = AgendaChamada.formatarDataBr(selectedEnd);
     document.getElementById('selectedDayTitle').innerHTML = `Aulas da Semana <span class="text-primary">${titleStart} a ${titleEnd}</span>`;
 
     let curr = new Date(selectedStart);
@@ -887,8 +734,8 @@ function renderClassesForSelectedDay() {
     while (curr <= selectedEnd) {
       const classesToRender = getClassesObjForDate(curr);
       if (classesToRender.length > 0) {
-        const dataStr = formatDate(curr);
-        const isoDate = formatDateIso(curr);
+        const dataStr = AgendaChamada.formatarDataBr(curr);
+        const isoDate = AgendaChamada.formatarDataIso(curr);
 
         classesToRender.forEach((aulaConfig) => {
           todasAulasSemanas.push({
@@ -924,11 +771,11 @@ function renderClassesForSelectedDay() {
       });
     }
   } else {
-    const dataStr = formatDate(state.selectedDate);
+    const dataStr = AgendaChamada.formatarDataBr(state.selectedDate);
     document.getElementById('selectedDayTitle').innerHTML = `Aulas do dia <span class="text-primary">${dataStr}</span>`;
 
     const classesToRender = getClassesObjForDate(state.selectedDate);
-    const isoDate = formatDateIso(state.selectedDate);
+    const isoDate = AgendaChamada.formatarDataIso(state.selectedDate);
 
     atualizarContadorSemRegistro(state.viewFilters.semRegistro
       ? classesToRender.length
@@ -1014,64 +861,7 @@ function renderClassesForSelectedDay() {
 }
 
 function getClassesObjForDate(dateObj) {
-  let jsDay = dateObj.getDay();
-  const isoDate = formatDateIso(dateObj);
-
-  // Verifica Dias Letivos Configurados
-  const dlItem = state.diasLetivos.find(dl => dl.data === isoDate);
-  if (dlItem && dlItem.tipo === 'adicionar') {
-    jsDay = dlItem.diaSemanaRef;
-  }
-
-  const customSchedule = getCustomScheduleForDate(isoDate);
-
-  let aulasRegulares = [];
-
-  if (dlItem && dlItem.tipo === 'remover') {
-    // Feriado ou recesso: sem aulas regulares
-    aulasRegulares = [];
-  } else if (!dlItem && (dateObj.getDay() === 0 || dateObj.getDay() === 6)) {
-    // Finais de semana bloqueados por padrão se não forem "Adicionados"
-    aulasRegulares = [];
-  } else if (customSchedule) {
-    const customClasses = customSchedule.aulas.filter(a => a.diaSemana == jsDay);
-    customClasses.forEach(c => {
-      const foundAulaConfig = buildAulaConfigFromIds(c.idTurma, c.idDisciplina);
-      if (foundAulaConfig) {
-        aplicarPeriodosComTurno(foundAulaConfig, c.periodos, c.turno);
-        aulasRegulares.push(foundAulaConfig);
-      }
-    });
-  } else {
-    const rawAulas = state.mapaAulasPorDiaDaSemana.get(jsDay) || [];
-    // Se for dia adicionado, ignoramos isClassActiveOnDate para não barrar o sábado que geralmente estaria inativo
-    aulasRegulares = rawAulas.filter(aula => (dlItem && dlItem.tipo === 'adicionar') || isClassActiveOnDate(aula, dateObj));
-  }
-
-  const aulasHistorico = state.mapaAulasPorDataEspecifica.get(isoDate) || [];
-
-  const aulasDoDiaMap = new Map();
-  [...aulasRegulares, ...aulasHistorico].forEach(aula => {
-    const ch = `${aula.turma.id}-${aula.disciplina.id}`;
-    if (!aulasDoDiaMap.has(ch)) aulasDoDiaMap.set(ch, aula);
-  });
-
-  const ignoradosNoDia = state.ignorados[isoDate] || [];
-  const aulasFiltradas = Array.from(aulasDoDiaMap.values()).filter(aula => !ignoradosNoDia.includes(`${aula.turma.id}-${aula.disciplina.id}`));
-
-  let classesToRender = [...aulasFiltradas];
-  if (state.viewFilters.turma) {
-    classesToRender = classesToRender.filter(c => c.turma?.nome === state.viewFilters.turma || (c.nomeDisc && c.nomeDisc.includes(state.viewFilters.turma)));
-  }
-  if (state.viewFilters.semRegistro) {
-    classesToRender = classesToRender.filter(c => RegistroConteudo.aulaSemRegistroNaData(c.disciplina, isoDate));
-  }
-  return classesToRender;
-}
-
-
-function formatDateIso(dateObj) {
-  return `${dateObj.getFullYear()}-${String(dateObj.getMonth() + 1).padStart(2, '0')}-${String(dateObj.getDate()).padStart(2, '0')}`;
+  return AgendaChamada.aulasDoDia(contextoAgenda(), dateObj, opcoesAgenda()).aulas;
 }
 
 function renderExtraClassForm(dataStr, isoDate) {
@@ -1119,7 +909,7 @@ window.confirmExtraClass = (dataStr, isoDate) => {
 
   const [idTurma, idDisc] = select.value.split('|');
 
-  const aulaConfig = buildAulaConfigFromIds(idTurma, idDisc);
+  const aulaConfig = AgendaChamada.montarAula(state.escolas, idTurma, idDisc);
   if (aulaConfig) {
     // Adiciona temporariamente ao mapa de data especifica para que seja renderizado
     if (!state.mapaAulasPorDataEspecifica.has(isoDate)) {
@@ -1128,14 +918,6 @@ window.confirmExtraClass = (dataStr, isoDate) => {
     state.mapaAulasPorDataEspecifica.get(isoDate).push(aulaConfig);
     renderClassesForSelectedDay();
   }
-}
-
-function formatarDataCard(isoDate) {
-  const data = new Date(`${isoDate}T12:00:00`);
-  if (Number.isNaN(data.getTime())) return isoDate || '';
-  const diaSemana = data.toLocaleDateString('pt-BR', { weekday: 'short' }).replace('.', '');
-  const dataFormatada = data.toLocaleDateString('pt-BR');
-  return `${diaSemana}, ${dataFormatada}`;
 }
 
 // Recolhe/expande só o corpo do cartão; cabeçalho (título, data/meta,
@@ -1206,7 +988,7 @@ function createClassForm(aulaConfig, dataStr, index, isoDate, opcoes = {}) {
   // Verifica se já existe chamada registrada
   let chamadaExistente = null;
   if (disciplina.chamadas && disciplina.chamadas.length > 0) {
-    chamadaExistente = disciplina.chamadas.find(c => normalizeDateStr(c.data) === isoDate);
+    chamadaExistente = disciplina.chamadas.find(c => AgendaChamada.normalizarData(c.data) === isoDate);
   }
 
   const statusCard = RegistroConteudo.statusChamada(chamadaExistente);
@@ -1292,7 +1074,7 @@ function createClassForm(aulaConfig, dataStr, index, isoDate, opcoes = {}) {
   if (todasAulasDosPlanos.length > 0) {
     // Analisar histórico para autopreenchimento
     const historicoConteudos = (disciplina.chamadas || [])
-      .filter(c => normalizeDateStr(c.data) !== normalizeDateStr(isoDate))
+      .filter(c => AgendaChamada.normalizarData(c.data) !== AgendaChamada.normalizarData(isoDate))
       .map(c => c.registroConteudo || '');
 
     const normalizeConteudo = texto => String(texto || '').trim().toLocaleLowerCase('pt-BR').replace(/\s+/g, ' ');
@@ -1379,7 +1161,7 @@ function createClassForm(aulaConfig, dataStr, index, isoDate, opcoes = {}) {
     <div class="class-header" style="justify-content: flex-start; align-items: center; gap: 10px;">
       <div style="flex-grow: 1; min-width: 0;">
         <h3 class="class-title"><span>${escapeHtml(turma.nome)} - ${escapeHtml(disciplina.nome)}</span><span class="class-status-badge class-status-badge--${statusCard.codigo}" title="${escapeHtml(statusCard.descricao)}">${escapeHtml(statusCard.rotulo)}</span></h3>
-        <p class="class-meta">${escapeHtml(formatarDataCard(isoDate))} • ${escapeHtml(escolaNome)} • ${qtPeriodos} Período(s): ${escapeHtml(AulasPrevistas.formatarPeriodosComTurno(periodos, periodosDetalhes, turno))} <span class="class-faltas-resumo${totalFaltasCard > 0 ? ' tem-faltas' : ''}"${chamadaExistente ? '' : ' hidden'}>${chamadaExistente ? `• ${escapeHtml(RegistroConteudo.resumoFaltas(chamadaExistente))}` : ''}</span></p>
+        <p class="class-meta">${escapeHtml(AgendaChamada.formatarDataCard(isoDate))} • ${escapeHtml(escolaNome)} • ${qtPeriodos} Período(s): ${escapeHtml(AulasPrevistas.formatarPeriodosComTurno(periodos, periodosDetalhes, turno))} <span class="class-faltas-resumo${totalFaltasCard > 0 ? ' tem-faltas' : ''}"${chamadaExistente ? '' : ' hidden'}>${chamadaExistente ? `• ${escapeHtml(RegistroConteudo.resumoFaltas(chamadaExistente))}` : ''}</span></p>
       </div>
       ${toggleCardHtml}
       <div class="dropdown" style="position: relative;">
@@ -1640,7 +1422,7 @@ window.submitAttendance = async (formIndex, idTurma, idDisciplina, qtPeriodos, d
     if (discToUpdate) {
       if (!discToUpdate.chamadas) discToUpdate.chamadas = [];
 
-      let existing = discToUpdate.chamadas.find(c => normalizeDateStr(c.data) === isoDate);
+      let existing = discToUpdate.chamadas.find(c => AgendaChamada.normalizarData(c.data) === isoDate);
       if (existing) {
         existing.alunoFaltas = alunoFaltas;
         existing.registroConteudo = conteudo;
@@ -1653,7 +1435,7 @@ window.submitAttendance = async (formIndex, idTurma, idDisciplina, qtPeriodos, d
         });
       }
 
-      mapearAulasDaSemana(); // Reconstrói os mapas do calendário e histórico com os novos dados
+      atualizarMapasAulas(); // Reconstrói os mapas do calendário e histórico com os novos dados
     }
 
     showToast('Chamada registrada com sucesso!', 'success');
@@ -1733,56 +1515,6 @@ function showToast(message, type = 'success') {
   setTimeout(() => {
     toast.remove();
   }, 3500);
-}
-
-function formatDate(dateObj) {
-  return `${String(dateObj.getDate()).padStart(2, '0')}/${String(dateObj.getMonth() + 1).padStart(2, '0')}/${dateObj.getFullYear()}`;
-}
-
-// --- Subsistema de Horários Customizados ---
-
-function getCustomScheduleForDate(isoDate) {
-  if (!state.horariosCustomizados || state.horariosCustomizados.length === 0) return null;
-  // Ordena de forma decrescente pela data (do mais recente para o mais antigo)
-  const sorted = [...state.horariosCustomizados].sort((a, b) => b.dataInicio.localeCompare(a.dataInicio));
-  // O quadro vigente é o primeiro cuja data de início é menor ou igual à data consultada
-  return sorted.find(h => h.dataInicio <= isoDate);
-}
-
-function aplicarPeriodosComTurno(aulaConfig, periodos, turno) {
-  const siglaTurno = AulasPrevistas.normalizarSiglaTurno(turno) || aulaConfig.turno || null;
-  aulaConfig.periodos = Array.isArray(periodos) && periodos.length > 0 ? periodos : [1];
-  aulaConfig.turno = siglaTurno;
-  aulaConfig.periodosDetalhes = aulaConfig.periodos.map(periodo => ({
-    periodo,
-    siglaTurno
-  }));
-  return aulaConfig;
-}
-
-function buildAulaConfigFromIds(idTurma, idDisc) {
-  let aulaConfig = null;
-  state.escolas.forEach(e => {
-    e.turmas.forEach(t => {
-      if (parseInt(t.id) === parseInt(idTurma)) {
-        t.disciplinas.forEach(d => {
-          if (parseInt(d.id) === parseInt(idDisc)) {
-            const turno = AulasPrevistas.siglaTurnoUnica(d.listaAulasNaTurmaDisciplina);
-            aulaConfig = {
-              escolaNome: e.nome,
-              idCalenEstab: null,
-              turma: t,
-              disciplina: d,
-              periodos: [1], // Default
-              periodosDetalhes: [{ periodo: 1, siglaTurno: turno }],
-              turno
-            };
-          }
-        });
-      }
-    });
-  });
-  return aulaConfig;
 }
 
 // --- Modal Logic ---
@@ -2347,7 +2079,7 @@ function openViewScheduleModal() {
 function renderActiveScheduleView() {
   const container = document.getElementById('activeScheduleGridContainer');
   const todayIso = new Date().toISOString().split('T')[0];
-  const customSchedule = getCustomScheduleForDate(todayIso);
+  const customSchedule = AgendaChamada.horarioVigente(state.horariosCustomizados, todayIso);
 
   let activeAulas = [];
   if (customSchedule) {
@@ -2960,36 +2692,8 @@ function renderHistoricalClassesForTurma() {
     const dayOfWeek = currDateIter.getDay();
     const dataStr = currDateIter.toLocaleDateString('pt-BR', { weekday: 'long', day: '2-digit', month: 'long', year: 'numeric' });
 
-    let aulasRegularesFallback = [];
-    const customSchedule = getCustomScheduleForDate(isoDate);
-
-    if (customSchedule) {
-      const rs = customSchedule.aulas.filter(a => a.diaSemana == dayOfWeek && a.idTurma == foundTurma.id);
-      rs.forEach(r => {
-        const foundAulaconf = buildAulaConfigFromIds(r.idTurma, r.idDisciplina);
-        if (foundAulaconf) {
-          aplicarPeriodosComTurno(foundAulaconf, r.periodos, r.turno);
-          aulasRegularesFallback.push(foundAulaconf);
-        }
-      });
-    } else {
-      const diasSem = state.mapaAulasPorDiaDaSemana.get(dayOfWeek) || [];
-      aulasRegularesFallback = diasSem.filter(a => a.turma.id === foundTurma.id && isClassActiveOnDate(a, currDateIter));
-    }
-
-    const historicoDataEspec = state.mapaAulasPorDataEspecifica.get(isoDate) || [];
-    const aulasNesseDiaHistorico = historicoDataEspec.filter(a => a.turma.id === foundTurma.id);
-
-    const aulasDoDiaMap = new Map();
-    [...aulasRegularesFallback, ...aulasNesseDiaHistorico].forEach(aula => {
-      const ch = `${aula.turma.id}-${aula.disciplina.id}`;
-      if (!aulasDoDiaMap.has(ch)) aulasDoDiaMap.set(ch, aula);
-    });
-
-    const todasAsAulasDoDiaParaTurma = Array.from(aulasDoDiaMap.values());
-
-    const ignoradosNoDia = state.ignorados[isoDate] || [];
-    const validClasses = todasAsAulasDoDiaParaTurma.filter(aula => !ignoradosNoDia.includes(`${aula.turma.id}-${aula.disciplina.id}`));
+    const validClasses = AgendaChamada.aulasDoDia(
+      contextoAgenda(), currDateIter, { turmaId: foundTurma.id }).aulas;
 
     validClasses.forEach(c => {
       todasAulasHistoricas.push({ ...c, dataStr, isoDate });
