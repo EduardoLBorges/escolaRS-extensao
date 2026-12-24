@@ -5,4 +5,5 @@ tests/*
 !tests/chamada-aulas.test.js
 !tests/diario-classe.test.js
 !tests/registro-conteudo.test.js
+!tests/planilha-avaliacoes.test.js
 amostra/
